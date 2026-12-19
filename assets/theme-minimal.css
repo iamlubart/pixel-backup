@@ -1,0 +1,30 @@
+/* Мінімалізм: поверх теми Apple — одна колонка, лише головне */
+.wrap{max-width:880px!important;margin:0 auto}
+header{flex-wrap:nowrap!important}
+.grid{display:flex!important;flex-direction:column;gap:14px}
+.grid>.card{width:auto!important;grid-column:auto!important}
+.card{box-shadow:none!important;border:.5px solid var(--line)!important}
+/* головний блок — великий відсоток і час */
+.sum .top{flex-direction:row!important;flex-wrap:wrap;align-items:flex-end!important;gap:8px 40px!important}
+.sum .kpis{flex-basis:100%}
+.sum .hero{font-size:56px!important;letter-spacing:-.02em}
+.sum .big span{font-size:14px}
+.sum .kpis{display:flex!important;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--ink2)}
+.sum .kpis #sParts,.sum .kpis #sFiles{display:none}
+/* прибираємо другорядне */
+.lhint,.lane .chips,#cpRestart,figure.pv,.legend,#spSub,.idlebox,.errb,.lane .pui{display:none!important}
+.left .label{display:none}
+.lanes{gap:18px!important}
+.lane{background:none!important;border:0!important;padding:0!important}
+.lane .lm{font-size:17px}
+/* телефон: один компактний рядок плиток, без графіка швидкості */
+.right .rs:not(:first-child){display:none!important}
+.right .label{font-size:13px}
+.ptl{grid-template-columns:repeat(4,1fr)!important}
+.pt{grid-column:auto!important;background:none!important;padding:4px 0!important}
+.pt .mb{display:none}
+.pt .v{font-size:17px}
+@media(max-width:700px){.ptl{grid-template-columns:1fr 1fr!important}}
+.pbfoot .links a:not(.don){display:none}
+.ptl .pt:nth-child(n+5){display:none!important}
+.pvlib{display:none!important}

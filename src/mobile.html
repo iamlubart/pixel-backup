@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="pb-mobile" content="1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Pixel Backup">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="/assets/logo.png">
+<title>Pixel Backup</title>
+<style>
+:root{--bg:#f2f2f7;--card:#fff;--ink:#000;--ink2:rgba(60,60,67,.6);--sep:rgba(60,60,67,.18);--track:rgba(120,120,128,.16);--accent:#ff2d55;--green:#34c759;--orange:#ff9500}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--ink:#fff;--ink2:rgba(235,235,245,.6);--sep:rgba(84,84,88,.6);--track:rgba(120,120,128,.32)}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:17px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+  -webkit-font-smoothing:antialiased;padding:calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+.wrap{max-width:520px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;margin:6px 4px 18px}
+h1{font-size:34px;font-weight:700;letter-spacing:.01em}
+.pill{font-size:13px;font-weight:600;padding:5px 10px;border-radius:99px;background:var(--track);color:var(--ink2);display:flex;align-items:center;gap:6px}
+.pill i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.on{color:var(--green);background:rgba(52,199,89,.14)}.pill.warn{color:var(--orange);background:rgba(255,149,0,.14)}
+.hero{background:var(--card);border-radius:20px;padding:22px 20px 20px;margin-bottom:28px}
+.pct{font-size:64px;font-weight:700;letter-spacing:-.02em;line-height:1;font-variant-numeric:tabular-nums}
+.pct small{font-size:28px;font-weight:600;color:var(--ink2);margin-left:2px}
+.sub{color:var(--ink2);font-size:15px;margin-top:8px;font-variant-numeric:tabular-nums}
+.bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden;margin-top:18px}
+.bar b{display:block;height:100%;border-radius:3px;background:var(--accent);transition:width .6s ease}
+.gl{font-size:13px;color:var(--ink2);text-transform:uppercase;letter-spacing:.02em;margin:0 16px 7px}
+.list{background:var(--card);border-radius:12px;margin-bottom:28px;overflow:hidden}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;min-height:46px;position:relative}
+.row+.row::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
+.row .v{color:var(--ink2);text-align:right;font-variant-numeric:tabular-nums}
+.row .mini{flex:0 0 72px;height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+.row .mini b{display:block;height:100%;background:var(--accent)}
+.clbtn{display:block;text-align:center;background:var(--accent);color:#fff;font-weight:600;font-size:17px;padding:15px;border-radius:14px;text-decoration:none}
+.clbtn:active{opacity:.7}
+.clsub{display:block;text-align:center;color:var(--ink2);font-size:13px;margin-top:8px;font-variant-numeric:tabular-nums}
+.cl2{background:var(--card);color:var(--accent);margin-top:14px}
+.cladd{color:var(--accent);text-decoration:none}
+.pill.on i{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+.bar b,.row .mini b{position:relative;overflow:hidden}
+.live .bar b::after,.live .row .mini b::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);transform:translateX(-100%);animation:shine 1.8s linear infinite}
+@keyframes shine{to{transform:translateX(100%)}}
+.pct{display:flex;align-items:baseline}
+.pct .dec{color:var(--ink2);font-size:34px;font-weight:600}
+.spark{display:block;width:100%;height:56px;margin-top:16px}
+.spark .ln{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.spark .ar{fill:url(#g)}
+.spark .dot{fill:var(--accent)}.spark .halo{fill:var(--accent);opacity:.25;animation:halo 1.6s ease-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes halo{from{transform:scale(1);opacity:.35}to{transform:scale(3.2);opacity:0}}
+.ticker{font-variant-numeric:tabular-nums}
+.foot{text-align:center;color:var(--ink2);font-size:13px}
+</style></head><body><div class="wrap">
+<header><h1>Бекап</h1><span class="pill" id="pill"><i></i><span id="pillT">…</span></span></header>
+<div class="hero">
+  <div class="pct" id="pct">—</div>
+  <div class="sub" id="sub"></div>
+  <div class="bar"><b id="bar" style="width:0"></b></div>
+  <svg class="spark" id="spark" viewBox="0 0 300 56" preserveAspectRatio="none"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ff2d55" stop-opacity=".28"/><stop offset="1" stop-color="#ff2d55" stop-opacity="0"/></linearGradient></defs>
+    <path class="ar" id="spA"/><path class="ln" id="spL"/><circle class="halo" id="spH" r="3"/><circle class="dot" id="spD" r="3"/></svg>
+  <div class="sub" id="spT"></div>
+</div>
+<div class="gl">Зараз</div>
+<div class="list">
+  <div class="row"><span id="nowT">Google Фото</span><span class="v" id="nowV">—</span></div>
+  <div class="row"><span>На телефоні</span><span class="v" id="onph">—</span></div>
+  <div class="row"><span>Частина</span><span class="mini"><b id="partB" style="width:0"></b></span><span class="v" id="partV">—</span></div>
+  <div class="row"><span>До кінця бекапу</span><span class="v" id="eta">—</span></div>
+  <div class="row" id="phRow" style="display:none"><span id="phK">iPhone</span><span class="v" id="phV">—</span></div>
+</div>
+<div id="clBox" style="display:none;margin-bottom:28px">
+  <a class="clbtn" id="clBtn" href="shortcuts://run-shortcut?name=%D0%9E%D1%87%D0%B8%D1%81%D1%82%D0%B8%D1%82%D0%B8%20iPhone" data-keep="0">Очистити iPhone</a>
+  <div class="clsub" id="clSub"></div>
+  <a class="clbtn cl2" id="clBtn7" href="shortcuts://run-shortcut?name=%D0%9E%D1%87%D0%B8%D1%81%D1%82%D0%B8%D1%82%D0%B8%20iPhone" data-keep="7">Очистити, крім останніх 7 днів</a>
+  <div class="clsub" id="clSub7"></div>
+  <a class="clsub cladd" href="/iphone-cleanup.shortcut">Ще немає Команди «Очистити iPhone»? Додати</a>
+</div>
+<div class="gl">Телефон</div>
+<div class="list">
+  <div class="row"><span>Батарея</span><span class="v" id="bat">—</span></div>
+  <div class="row"><span>Температура</span><span class="v" id="temp">—</span></div>
+  <div class="row"><span>Підключення</span><span class="v" id="link">—</span></div>
+</div>
+<div class="foot" id="foot"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const nf=n=>new Intl.NumberFormat('uk-UA').format(n);
+const gb=b=>(b>=1e12?(b/1e12).toFixed(2)+' ТБ':(b/1e9).toFixed(1)+' ГБ').replace('.',',');
+const dur=s=>{s=Math.max(0,s|0);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+  return d?`${d} д ${h} год`:h?`${h} год ${m} хв`:`${m} хв`;};
+let last=0,S=null,disp=null,dispPart=0;
+const pts=[];   // швидкість, КБ/с — для живого графіка
+function draw(){
+  const v=pts.slice(-60);if(v.length<2){requestAnimationFrame(draw);return;}
+  const mx=Math.max(1000,...v.map(x=>x.kb))*1.15,W=300,H=56,step=W/(v.length-1);
+  const xy=v.map((x,i)=>[i*step,H-2-(x.kb/mx)*(H-6)]);
+  const d=xy.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+  $('spL').setAttribute('d',d);$('spA').setAttribute('d',d+` L${W} ${H} L0 ${H} Z`);
+  const e=xy[xy.length-1];['spD','spH'].forEach(id=>{$(id).setAttribute('cx',e[0]-3);$(id).setAttribute('cy',e[1]);});
+}
+function frame(){
+  if(S){
+    const L=(S.current||{}).live,now=Date.now()/1000;
+    let target=S.done_bytes,part=0;
+    if(L&&S.running&&L.size){
+      const live=Math.min(L.size,L.sent+(L.rate||0)*Math.max(0,Math.min(now-L.t,15)));
+      target+=live;part=live/L.size;
+    }
+    if(disp==null||target<disp-5e8)disp=target; else disp+=(Math.max(target,disp)-disp)*0.08;
+    dispPart+=(part-dispPart)*0.08;
+    const p=S.total_bytes?disp/S.total_bytes*100:0,[a,b]=p.toFixed(3).split('.');
+    $('pct').innerHTML=`${a}<span class="dec">,${b}</span><small>%</small>`;
+    $('bar').style.width=p+'%';
+    $('sub').textContent=`${(disp/1e9).toFixed(2).replace('.',',')} ГБ з ${gb(S.total_bytes)} · ${nf(S.done)} з ${nf(S.total)} файлів`;
+    $('partB').style.width=dispPart*100+'%';
+  }
+  requestAnimationFrame(frame);
+}
+async function tick(){
+  try{
+    const s=await (await fetch('/api/status',{cache:'no-store'})).json();last=Date.now();S=s;
+    if(!pts.length&&s.rates)s.rates.slice(-50).forEach(r=>pts.push({kb:r.kb}));
+    const ph=s.phone||{},L=(s.current||{}).live;
+    const up=!!(L&&s.running&&(L.rate||0)>5e4);
+    document.body.classList.toggle('live',up);
+    pts.push({kb:up?L.rate/1000:0});if(pts.length>120)pts.shift();draw();
+    $('spT').textContent=up?`зараз ${(L.rate/1e6).toFixed(1).replace('.',',')} МБ/с`:'швидкість за останні хвилини';
+    let pill='Зупинено',cls='';
+    if(s.finished){pill='Готово';cls='on';}
+    else if(s.running&&ph.connected===false){pill='Немає телефона';cls='warn';}
+    else if(s.running){pill='Працює';cls='on';}
+    $('pill').className='pill '+cls;$('pillT').textContent=pill;
+    if(L&&s.running){
+      $('nowT').textContent='Вивантажує';
+      $('nowV').textContent=up?(L.rate/1e6).toFixed(1).replace('.',',')+' МБ/с':'чекає';
+      $('partV').textContent=L.eta!=null?'≈ '+dur(L.eta):'—';
+    }else{$('nowT').textContent='Google Фото';$('nowV').textContent=s.running?'готується':'—';$('partV').textContent='—';}
+    $('eta').textContent=s.running&&s.eta?dur(s.eta):'—';
+    {const p=s.phone_sync;$('phRow').style.display=p?'':'none';
+     if(p){const r=((s.current||{}).recent)||[],now=s.running&&r.length&&r.filter(x=>/^(\.\/)?@(iphone|android)\//.test(x.key||'')).length>=r.length/2;
+       $('phK').textContent='З '+p.name;$('phV').textContent=now?`вивантажується зараз · ще ${nf(p.waiting)}`:p.waiting?`у черзі ${nf(p.waiting)} файлів`:p.copy;}}
+    if(!window.clArm){window.clArm=1;document.querySelectorAll('[data-keep]').forEach(a=>a.onclick=async e=>{e.preventDefault();
+      try{await fetch('/api/iphone/cleanup-arm?keep='+a.dataset.keep,{cache:'no-store'});}catch(_){}location.href=a.getAttribute('href');});}
+    {const k=s.cleanup;$('clBox').style.display=k&&k.count?'':'none';
+     if(k&&k.count){$('clSub').textContent=`Усе, що вже в Google Фото: ${nf(k.count)} · ${gb(k.bytes)}`;
+       $('clBtn7').style.display=$('clSub7').style.display=k.count7?'':'none';
+       $('clSub7').textContent=`Видалить ${nf(k.count7)} · ${gb(k.bytes7)}, зняте за 7 днів (${nf(k.count-k.count7)}) лишиться`;}}
+    {const c=s.current||{},b=L&&L.parts?L.size:c.bytes,f=L&&L.parts?L.files:c.files;
+     $('onph').textContent=s.running&&b?`${gb(b)} · ${nf(f)} файлів`:'—';}
+    $('bat').textContent=ph.battery!=null?ph.battery+' %'+(ph.charging?' · заряджається':''):'—';
+    $('temp').textContent=ph.temp!=null?ph.temp.toFixed(0)+' °C':'—';
+    $('link').textContent=ph.connected===false?'не підключено':ph.via==='usb'?'кабель':ph.via?'Wi‑Fi':'—';
+  }catch(e){}
+  $('foot').textContent=last?'Оновлено '+new Date(last).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'Немає зв’язку з Mac';
+}
+tick();setInterval(tick,5000);requestAnimationFrame(frame);
+</script></body></html>

@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel Backup</title>
+<style>
+@font-face{font-family:Gilroy;src:url(/assets/Gilroy-Regular.ttf);font-weight:400}
+@font-face{font-family:Gilroy;src:url(/assets/Gilroy-SemiBold.ttf);font-weight:600}
+@font-face{font-family:Gilroy;src:url(/assets/Gilroy-Bold.ttf);font-weight:700}
+:root{--bg:#101119;--card:#171926;--ink:#fff;--ink2:#8c90a6;--line:#262a3d;--track:#232638;--accent:#ee3f72;--cyan:#44c9f2;--good:#3ddc97;--warn:#ffb84d;--bad:#ff5a4f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Gilroy,-apple-system,sans-serif}
+.wrap{max-width:1480px;margin:0 auto;padding:clamp(12px,2.4vw,28px) clamp(12px,2.4vw,28px) 32px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+header img{height:40px}
+h1{font-size:clamp(16px,1.9vw,22px);margin:0;white-space:nowrap}h1 em{font-style:normal;color:var(--accent)}
+header a{margin-left:auto;color:var(--ink2);text-decoration:none;font-weight:600;padding:7px 14px;border:1px solid var(--line);border-radius:99px}
+header a:hover{color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin-bottom:14px}
+.label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink2);margin-bottom:12px;display:flex;align-items:center;gap:10px}
+.label .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--track);color:var(--ink);font-size:12px}
+.label .ok{background:var(--good);color:#0b2a1d}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:9px 16px;cursor:pointer;background:var(--track);color:var(--ink)}
+button:hover{filter:brightness(1.2)}button:disabled{opacity:.45;cursor:default;filter:none}
+button.main{background:var(--accent)}button.stop{background:var(--bad)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.muted{color:var(--ink2);font-size:13px}
+ul.src{list-style:none;padding:0;margin:0 0 12px}
+ul.src li{display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--track);border-radius:10px;margin-bottom:6px}
+ul.src li code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:inherit}
+ul.src li button{padding:4px 10px;font-size:12px;background:transparent;color:var(--ink2)}
+.bad{color:var(--bad)}.good{color:var(--good)}.warn{color:var(--warn)}
+ol.check{margin:8px 0 0;padding-left:20px;color:var(--ink2);font-size:13px}ol.check li{margin:3px 0}
+.big{font-size:20px;font-weight:700}
+#msg{min-height:20px;margin-top:10px}
+.pbfoot{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;margin-top:14px}
+.pbfoot .links{display:flex;gap:8px;flex-wrap:wrap}
+.pbfoot a{font-size:12px;font-weight:600;color:var(--ink2);text-decoration:none;padding:5px 12px;border:1px solid var(--line);border-radius:99px}
+.pbfoot a:hover{color:var(--ink)}.pbfoot a.don{color:#fff;background:var(--accent);border-color:var(--accent)}.pbfoot a.don:hover{filter:brightness(1.1)}
+
+@media(max-width:560px){header img{height:30px}header{gap:8px}header a{padding:5px 10px;font-size:13px}.card{padding:16px}.big{font-size:17px}}
+
+header{flex-wrap:wrap}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:14px}
+.sum .card{margin:0;padding:16px 18px}
+.sum .v{font-size:clamp(22px,2.6vw,30px);font-weight:700;line-height:1.1}
+.sum .s{color:var(--ink2);font-size:13px;margin-top:4px}
+.sum .todo .v{color:var(--accent)}.sum .done .v{color:var(--good)}
+.crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:12px;font-weight:600}
+.crumbs a{color:var(--ink2);text-decoration:none;cursor:pointer}.crumbs a:hover{color:var(--ink)}.crumbs span{color:var(--line)}
+.crumbs b{color:var(--ink)}
+table{width:100%;border-collapse:collapse}
+td,th{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:12px;color:var(--ink2);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+tr.d td.n{cursor:pointer;font-weight:600}tr.d:hover td{background:#1c1f2e}
+td.n{max-width:0;width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+td.n .ic{color:var(--ink2);margin-right:6px}
+td.num{white-space:nowrap;color:var(--ink2);font-variant-numeric:tabular-nums;text-align:right}
+td.num b{color:var(--ink)}
+.bar{height:6px;background:var(--track);border-radius:99px;overflow:hidden;min-width:60px}.bar i{display:block;height:100%;background:var(--good);border-radius:99px}
+.bar.part i{background:var(--cyan)}
+td.act{white-space:nowrap;text-align:right}
+td.act button{padding:5px 10px;font-size:12px}
+button.on{background:var(--accent)}
+.tag.off{background:rgba(240,160,40,.16);color:#d98a1c}
+.tag{display:inline-block;white-space:nowrap;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--track);color:var(--ink2)}
+.tag.todo{color:var(--accent)}.tag.work{color:var(--cyan)}.tag.done{color:var(--good)}.tag.unsure{color:var(--warn)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{padding:6px 12px;font-size:13px;background:transparent;border:1px solid var(--line);color:var(--ink2)}
+.tabs button.sel{background:var(--track);color:var(--ink);border-color:var(--track)}
+.fl td{padding:7px 8px;font-size:13px}.fl td.fn{max-width:0;width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fl td.p{color:var(--ink2);max-width:0;width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dt{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.dt button{display:block;text-align:left;background:var(--track);border:0;border-radius:12px;padding:12px 14px;color:var(--ink);cursor:pointer;font:inherit;box-shadow:inset 0 0 0 1px transparent}
+.dt button:disabled{cursor:default;opacity:1}.dt button.sel{box-shadow:inset 0 0 0 1px var(--ink2)}
+.dt b{display:block;font-size:22px;line-height:1.15}.dt span{display:block;font-size:13px;color:var(--ink2);margin-top:4px;line-height:1.4}
+.pager{display:flex;align-items:center;gap:10px;margin-top:12px}
+.pager button{padding:4px 12px;font-size:16px;line-height:1.2}
+.pager input{flex:1;accent-color:var(--accent);min-width:80px}
+.pager span{white-space:nowrap;font-variant-numeric:tabular-nums}
+.fl tbody{display:table-row-group}.fl tr{height:36px}
+.prio{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.prio span{background:var(--track);border-radius:99px;padding:4px 6px 4px 12px;font-size:12px;display:flex;gap:6px;align-items:center}
+.prio span button{padding:1px 7px;font-size:12px;background:transparent;color:var(--ink2)}
+@media(max-width:700px){.hide-s{display:none}td.n{width:auto}}
+header{min-height:42px}header .nav{display:flex;gap:2px;background:var(--track);border-radius:99px;padding:3px;margin-left:16px}
+header .nav a{margin:0;padding:5px 14px;border:0;border-radius:99px;font-size:13px;font-weight:600;color:var(--ink2);text-decoration:none;white-space:nowrap}
+header .nav a:hover{color:var(--ink)}header .nav a.cur{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.35)}
+@media(max-width:620px){header .nav{margin-left:0;order:3;width:100%;justify-content:center}header .nav a{flex:1;text-align:center;padding:5px 8px}}
+header{align-items:center}
+
+/* ── більше повітря ── */
+.label{text-transform:none;letter-spacing:0;font-size:13px;font-weight:600}
+th{text-transform:none;letter-spacing:0;font-weight:600}
+.card{padding:22px 24px;margin-bottom:20px}
+.sum{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 24px;gap:16px 24px;margin-bottom:20px}
+.sum .card{background:none!important;border:0!important;padding:0!important;box-shadow:none!important;margin:0}
+.sum .label{margin-bottom:6px}
+.fhead{gap:10px 14px;margin-bottom:14px}.fhead .crumbs{margin:0}
+#phFirst{margin-left:auto;background:none!important;padding:4px 0!important;color:var(--ink2);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:10px;box-shadow:none!important}
+#phFirst::before{content:"";width:36px;height:22px;border-radius:99px;background:var(--track);flex:none;transition:background .2s;
+  background-image:radial-gradient(circle at 11px 11px,#fff 8px,transparent 8.5px)}
+#phFirst.on{color:var(--ink)}#phFirst.on::before{background-color:var(--accent);background-image:radial-gradient(circle at 25px 11px,#fff 8px,transparent 8.5px)}
+td,th{padding:11px 8px}
+td.act button:not(.on){opacity:0;transition:opacity .15s}
+tr:hover td.act button,td.act button:focus{opacity:1}
+@media(hover:none){td.act button:not(.on){opacity:1}}
+.tabs{gap:2px;background:var(--track);border-radius:99px;padding:3px}
+.tabs button{border:0!important;border-radius:99px!important;padding:5px 14px!important;background:none!important;color:var(--ink2)!important;box-shadow:none!important}
+.tabs button.sel{background:var(--card)!important;color:var(--ink)!important;box-shadow:0 1px 3px rgba(0,0,0,.25)!important}
+#expBtn{background:none!important;color:var(--ink2)!important;font-weight:600;font-size:13px;padding:5px 6px!important;box-shadow:none!important}
+#expBtn:hover{color:var(--ink)!important;text-decoration:underline}
+.fl td.p{font-size:12px}
+details.how{margin:10px 0 14px}details.how summary{cursor:pointer;font-size:13px}details.how p{margin:8px 0 0;font-size:13px;max-width:900px}
+.dt{grid-template-columns:repeat(4,1fr);gap:12px}
+@media(max-width:1000px){.dt{grid-template-columns:repeat(2,1fr)}}
+
+/* мінімалізм: у списку файлів лише назва і розмір, шлях — у підказці */
+.fl td.p{display:none}
+.fl td.fn{width:100%}
+.tag{background:none!important;padding:0!important;font-weight:600}
+.dt button{padding:12px 16px!important}
+.dt b{font-size:20px}
+.dtog{background:none!important;padding:0!important;display:flex;align-items:baseline;gap:12px;box-shadow:none!important;text-align:left;font-weight:600}
+.dtog i{font-style:normal;color:var(--ink2);transition:transform .2s;display:inline-block}#dCard.open .dtog i,#fCard.open .dtog i{transform:rotate(90deg)}
+#dBody{margin-top:6px}
+td.act button.rm{background:none!important;color:var(--ink2)!important;padding:5px 8px!important;margin-left:4px}
+td.act button.rm:hover{color:var(--bad)!important}td.act button.rm.back:hover{color:var(--ink)!important}td.act button.rm.back{opacity:1}
+
+/* джерела (перенесено з «Налаштувань») */
+.srcgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:0 20px}
+.srcgrid .card{margin-bottom:20px}
+.wf{display:flex;gap:12px;align-items:flex-start;margin-top:14px;cursor:pointer;line-height:1.4}
+.wf input{display:none}.wf .tg{flex:none;width:36px;height:20px;border-radius:99px;background:var(--track);position:relative;margin-top:1px;transition:.2s}
+.wf .tg:after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--ink2);transition:.2s}
+.wf input:checked+.tg{background:var(--accent)}.wf input:checked+.tg:after{left:19px;background:#fff}
+.warnb{background:var(--warn)!important;color:#1a1300!important}
+.isum{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.isum span{background:var(--track);border-radius:99px;padding:4px 11px;font-size:12.5px;color:var(--ink2)}.isum b{color:var(--ink)}
+.mlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px;max-height:340px;overflow:auto}
+.mlist label{display:flex;gap:8px;align-items:flex-start;background:var(--track);border-radius:10px;padding:8px 10px;cursor:pointer;font-size:13px;line-height:1.35}
+.mlist input{margin-top:2px;accent-color:var(--accent)}.mlist small{display:block;color:var(--ink2);font-size:11.5px}
+#smsg:empty{display:none}#smsg{margin:-8px 0 16px}
+</style></head><body><div class="wrap">
+<header><img src="/assets/logo.png" alt=""><h1>Pixel <em>Backup</em></h1><nav class="nav"><a href="/">Прогрес</a><a href="/files" class="cur">Файли</a><a href="/setup">Налаштування</a></nav></header>
+
+<div class="sum">
+  <div class="card done"><div class="label">Вивантажено</div><div class="v" id="sDone">—</div><div class="s" id="sDoneS"></div></div>
+  <div class="card todo"><div class="label">Ще не вивантажено</div><div class="v" id="sTodo">—</div><div class="s" id="sTodoS"></div></div>
+  <div class="card"><div class="label">Усього у списку</div><div class="v" id="sAll">—</div><div class="s" id="sAllS"></div></div>
+</div>
+
+<div id="smsg" class="muted"></div>
+<div class="srcgrid">
+<div class="card" id="srcCard">
+  <div class="label">Папки з фото й відео</div>
+  <ul class="src" id="src"></ul>
+  <div class="row"><button title="Відкриває вікно вибору папки з фото й відео, яку треба бекапити. Нічого не копіює і не змінює." onclick="spost('/api/pick')">+ Додати папку</button>
+    <button title="Переглядає всі додані папки і складає список файлів для бекапу. Файли лише читаються, нічого не змінюється." id="scanBtn" onclick="spost('/api/scan')">Сканувати</button><span class="muted" id="scanMsg"></span></div>
+  <label class="wf"><input type="checkbox" id="srcLive"><span class="tg"></span><span><b>Без відео живих фото</b><br><span class="muted">Живе фото — це знімок і коротке відео до нього. Знімок бекапиться завжди, відео — ні.</span></span></label>
+  <div class="muted" style="margin-top:10px">Файли в цих папках тільки читаються — програма нічого в них не змінює і не видаляє.</div>
+</div>
+<style>
+.phead{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.seg{display:inline-flex;background:var(--track);border-radius:9px;padding:2px}
+.seg button{border:0;background:none;padding:5px 14px;border-radius:7px;font-weight:700;color:var(--muted);box-shadow:none}
+.seg button.sel{background:var(--card);color:var(--ink)}
+.pstat{margin:12px 0 0}.pbar{height:5px;border-radius:99px;background:var(--track);overflow:hidden;margin-bottom:8px}
+.pbar i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .6s}
+#phMsg{font-weight:700}.phsum{color:var(--muted);font-size:12px;margin-top:6px;line-height:1.5}
+#iphCard details>summary{color:var(--muted);cursor:pointer}#iphCard details{margin-top:12px}
+#phOpts .wf{margin-top:10px}
+</style>
+<div class="card" id="iphCard">
+  <div class="phead"><div class="label" style="margin:0">Фото з телефона</div>
+    <div class="seg" id="phSeg"><button data-k="iphone">iPhone</button><button data-k="android">Android</button></div></div>
+  <div id="iphNo"><p class="muted" style="margin:0 0 10px">Програма може сама забирати нові фото й відео з iPhone — по Wi‑Fi, без вашої участі — і ставити їх у чергу на Google Фото.</p>
+    <div class="row"><button title="Завантажує і встановлює компонент для роботи з iPhone (pymobiledevice3, близько 30 МБ)." onclick="spost('/api/iphone/install')" id="iphInst">Увімкнути підтримку iPhone</button><span class="muted" id="iphInstMsg"></span></div></div>
+  
+  <div id="phMain">
+    <label class="wf" style="margin-top:0"><input type="checkbox" id="phOn"><span class="tg"></span><span><b>Забирати нові фото автоматично</b><br><span class="muted">Кожні 30 хв. На телефоні нічого не змінюється.</span></span></label>
+    <div class="pstat" id="phStat"><div class="pbar" id="phBarW"><i id="phBar"></i></div><div id="phMsg"></div><div class="phsum" id="phSum"></div></div>
+    <div class="row" id="phBtns" style="margin-top:12px"><button id="phSync" title="Одразу перевіряє телефон і копіює нові файли.">Перевірити зараз</button><button id="phRe" style="display:none" title="Обриває поточне копіювання і починає знову.">Перезапустити</button></div>
+    <details id="phOpts"><summary>Налаштування</summary>
+      <label class="wf"><input type="checkbox" id="phLive"><span class="tg"></span><span><b>Без відео живих фото</b><br><span class="muted">Фото бекапиться завжди, коротке відео до нього — ні.</span></span></label>
+      <label class="wf"><input type="checkbox" id="phDups"><span class="tg"></span><span><b>Пропускати те, що вже є в бекапі</b><br><span class="muted">Та сама назва і розмір уже є у ваших папках.</span></span></label>
+      <div id="phMonthsW"><p class="muted" style="margin:12px 0 6px">Місяці: зніміть позначку, щоб не бекапити.</p>
+      <div class="mlist" id="iphMonths"></div>
+      <div class="row" style="margin-top:10px"><button title="Зберігає в «Завантаження» текстовий файл з усіма фото й відео з iPhone: місяць, розмір і що з кожним файлом." onclick="spost('/api/iphone/export')">Зберегти список файлів iPhone</button><span class="muted">з позначкою, що з кожним файлом</span></div>
+    </div>
+    </details>
+    <details><summary>Як підготувати телефон</summary><div id="howI"><ol class="check">
+      <li>Один раз підключіть iPhone кабелем до Mac і на iPhone натисніть «Довіряти».</li>
+      <li>У Finder виберіть iPhone і ввімкніть «Показувати цей iPhone, коли він у мережі Wi‑Fi». Далі кабель не потрібен.</li>
+      <li>iPhone і Mac мають бути в одній мережі Wi‑Fi. Найнадійніше — коли iPhone на зарядці.</li>
+      <li>Якщо у «Фото iCloud» увімкнено «Оптимізувати сховище», частина оригіналів лежить лише в iCloud — їх програма з iPhone не забере.</li>
+    </ol></div><div id="howA"><ol class="check">
+    <li>На телефоні: Налаштування → Про телефон → 7 разів натисніть «Номер збірки».</li>
+    <li>У «Параметрах розробника» ввімкніть «Налагодження USB».</li>
+    <li>Підключіть телефон кабелем до Mac і дозвольте налагодження для цього комп’ютера.</li>
+  </ol></div></details>
+  </div>
+</div>
+</div>
+
+<div class="card" id="dirCard">
+  <div class="row fhead"><div class="label" style="margin:0">Папки</div><div class="crumbs" id="crumbs" translate="no"></div>
+  <button id="phFirst" title="Фото з усіх папок підуть у Google Фото раніше за відео. Бекап не перезапускається: зміна діє з наступної частини.">Спершу фото</button></div>
+  <table><thead><tr><th>Папка</th><th class="hide-s" style="width:22%">Вивантажено</th><th style="text-align:right">Файлів</th><th class="hide-s" style="text-align:right">Обсяг</th><th></th></tr></thead>
+  <tbody id="dirs"></tbody></table>
+  <div class="prio" id="prio"></div>
+</div>
+
+<div class="card" id="fCard">
+  <div class="row" style="justify-content:space-between">
+    <button id="fTog" class="dtog" title="Показати список файлів"><span class="label" style="margin:0">Список файлів</span><span class="muted" id="fSum"></span><i>›</i></button>
+    <button title="Зберігає в «Завантаження» текстовий список файлів, які ще не вивантажено." id="expBtn">Зберегти список невивантаженого</button>
+  </div>
+  <div id="fBody" hidden>
+  <div class="row" style="margin:14px 0 8px"><div class="tabs" id="tabs"><button title="Показати файли, які ще не вивантажено в Google Фото." data-w="todo" class="sel">Не вивантажено</button><button title="Показати файли, які вже вивантажено в Google Фото." data-w="done">Вивантажено</button><button title="Показати всі файли зі списку бекапу." data-w="all">Усі</button></div></div>
+  <table class="fl"><tbody id="files"></tbody></table>
+  <div class="pager" id="pager"><button id="pPrev" title="Попередні">‹</button><input type="range" id="pRange" min="0" max="0" value="0"><button id="pNext" title="Наступні">›</button><span class="muted" id="pInfo"></span></div>
+  </div>
+  <div class="muted" id="expMsg" style="margin-top:8px"></div>
+</div>
+
+<div class="card" id="dCard">
+  <div class="row" style="justify-content:space-between;gap:10px"><button id="dTog" class="dtog" title="Для файлів, які ще не вивантажено"><span class="label" style="margin:0">Дати в Google Фото</span><span class="muted" id="dSum"></span><i>›</i></button>
+    <div class="row"><span class="muted" id="dJob"></span><button title="Перевіряє дату зйомки кожного файлу, щоб у Google Фото він став у правильний день. Файли лише читаються." id="dBtn">Перевірити дати</button></div></div>
+  <div id="dBody" hidden>
+  <details class="how"><summary class="muted">Як це працює</summary><p class="muted">Google Фото ставить фото й відео на дату зйомки з метаданих. Якщо її немає — бере дату зміни файлу, і файл може опинитись не на своєму місці. Тоді програма ставить копії на телефоні дату з назви файлу (IMG_20190405…) або з папки рік/місяць. Оригінали не змінюються.</p></details>
+  <div class="dt" id="dTiles"></div>
+  <div id="dList" style="display:none;margin-top:12px">
+    <div class="muted" id="dListT" style="margin-bottom:6px"></div>
+    <table class="fl"><tbody id="dRows"></tbody></table>
+    <div class="pager" id="dPager"><button title="Попередня сторінка списку." id="dPrev">‹</button><input type="range" id="dRange" min="0" max="0" value="0"><button title="Наступна сторінка списку." id="dNext">›</button><span class="muted" id="dInfo"></span></div>
+  </div>
+  </div>
+</div>
+
+<footer class="pbfoot"><span class="muted">Pixel Backup · автор Любомир Гаврильчак</span><span class="links"><a href="https://www.instagram.com/iamlubart/" target="_blank" rel="noopener">Instagram @iamlubart</a><a class="don" href="https://send.monobank.ua/jar/6WUFX7Mb1" target="_blank" rel="noopener">♥ Підтримати на банку</a></span></footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const N=n=>Number(n).toLocaleString('uk-UA');
+const B=b=>b>=1e12?(b/1e12).toFixed(2)+' ТБ':b>=1e9?(b/1e9).toFixed(1)+' ГБ':b>=1e6?(b/1e6).toFixed(0)+' МБ':(b?Math.max(1,Math.round(b/1e3)):0)+' КБ';
+const ST={todo:'не вивантажено',work:'на телефоні',done:'вивантажено',unsure:'вивантажено (дублікат)',skip:'пропущено'};
+let cur=null,which='todo',off=0,prio=[],PHF=false;
+async function api(p,body){const r=await fetch(p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});return r.json();}
+function pct(d,a){return a?Math.floor(d/a*1000)/10:100}
+async function load(path){
+  const q=path?'?path='+encodeURIComponent(path):'';const t=await api('/api/files/tree'+q);
+  cur=t.path;prio=(t.priority||[]).filter(p=>p!=='@photos');PHF=(t.priority||[]).includes('@photos');
+  $('phFirst').className=PHF?'on':'';const T=t.total||t.stat;
+  $('sDone').textContent=pct(T.done_bytes,T.bytes)+'%';$('sDoneS').textContent=`${N(T.done)} файлів · ${B(T.done_bytes)}`;
+  $('sTodo').textContent=N(T.files-T.done-T.skip);{const k=t.left_kinds;$('sTodoS').textContent=k?(k.photo?`${N(k.photo)} фото · `:'усі фото вивантажено · ')+`${N(k.video+(k.live||0))} відео · ${B(T.bytes-T.done_bytes)}`:`файлів · ${B(T.bytes-T.done_bytes)}`;}
+  $('sAll').textContent=N(T.files);$('sAllS').textContent=`файлів · ${B(T.bytes)}`;
+  $('crumbs').innerHTML=(t.crumbs||[]).map((c,i,a)=>i==a.length-1?`<b>${esc(c.name)}</b>`:`<a data-p="${esc(c.path)}">${esc(c.name)}</a><span>/</span>`).join('');
+  const row=(name,p,s,isDir,off)=>{const left=s.files-s.done-s.skip,on=prio.includes(p),pc=pct(s.done_bytes,s.bytes);
+    return `<tr class="${isDir?'d':''}"><td class="n" ${isDir?`data-p="${esc(p)}"`:''} title="${esc(p||'')}"><span class="ic">${isDir?'▸':'·'}</span><span translate="no">${esc(name)}</span></td>
+    <td class="hide-s"><div class="bar ${pc<100?'part':''}"><i style="width:${Math.max(pc,left?1:0)}%"></i></div></td>
+    <td class="num"><b>${N(s.done)}</b> з ${N(s.files)}</td><td class="num hide-s">${B(s.bytes)}</td>
+    <td class="act">${off&&left?`<span class="tag off" title="Диск з цією папкою зараз не підключено до комп’ютера. Її файли чекають: підключіть диск — бекап візьме їх сам.">диск не підключено</span>`:isDir&&left?`<button class="${on?'on':''}" data-prio="${esc(p)}" title="${on?'Прибрати з першочергових':'Вивантажити цю папку раніше за інші'}">${on?'✓ Першою':'Першою'}</button><button class="rm" data-skip="${esc(p)}" title="Прибрати папку з бекапу. Файли на диску не видаляються.">✕</button>`:isDir&&s.skip?`<span class="tag">прибрано</span><button class="rm back" data-unskip="${esc(p)}" title="Повернути папку в бекап (після перезапуску бекапу).">↺</button>`:isDir?'<span class="tag done">готово</span>':''}</td></tr>`;};
+  const gone=d=>d.skip>0&&d.done==0&&d.files-d.skip==0;
+  $('dirs').innerHTML=t.dirs.filter(d=>!gone(d)).map(d=>row(d.name,d.path,d,true,d.offline)).join('')+(t.loose?row('файли прямо в цій папці',null,t.loose,false):'')||'<tr><td class="muted">Папок немає</td></tr>';
+  const hid=prio.filter(p=>!t.dirs.some(d=>d.path===p));
+  $('prio').innerHTML=hid.length?'<span class="muted" style="background:none;padding-left:0">Першочергові:</span>'+hid.map(p=>`<span title="${esc(p)}"><i translate="no" style="font-style:normal">${esc(p.split('/').slice(-2).join('/'))}</i><button title="Прибрати цю папку з пріоритету. Файли не видаляються." data-prio="${esc(p)}">✕</button></span>`).join(''):'';
+
+  off=0;files();
+}
+const PG=10;let total=0;
+async function files(){
+  const r=await api(`/api/files/list?path=${encodeURIComponent(cur)}&which=${which}&offset=${off}&limit=${PG}`);
+  total=r.total;
+  $('fSum').textContent=r.total?`${N(r.total)} ${which=='todo'?'не вивантажено':which=='done'?'вивантажено':'файлів'} · ${B(r.bytes)}`:(which=='todo'?'Усе з цієї папки вже вивантажено.':'Файлів немає.');
+  $('files').innerHTML=r.items.map(f=>`<tr><td class="fn" translate="no" title="${esc(f.rel)}">${esc(f.name)}</td><td class="p hide-s" translate="no" title="${esc(f.rel)}">${esc(f.rel.slice(0,Math.max(0,f.rel.lastIndexOf('/'))))}</td><td class="num">${B(f.size)}</td><td style="text-align:right">${which=='todo'&&f.status=='todo'?'':`<span class="tag ${f.status}">${ST[f.status]||f.status}</span>`}</td></tr>`).join('');
+  const pages=Math.max(1,Math.ceil(total/PG)),pg=Math.floor(off/PG);
+  $('pager').style.display=total>PG?'':'none';
+  $('pRange').max=pages-1;$('pRange').value=pg;
+  $('pPrev').disabled=pg<=0;$('pNext').disabled=pg>=pages-1;
+  $('pInfo').textContent=`${N(off+1)}–${N(Math.min(off+PG,total))} з ${N(total)}`;
+  $('expBtn').style.display=which=='todo'&&r.total?'':'none';
+}
+let PBUSY=false;
+document.addEventListener('click',async e=>{
+  // часті натискання: поки попередня зміна не збережена — нові ігноруємо, кнопка одразу показує новий стан
+  if(e.target.closest('#phFirst')){if(PBUSY)return;PBUSY=true;PHF=!PHF;const b=$('phFirst');b.className=PHF?'on':'';
+    try{await api('/api/files/priority',{path:'@photos',on:PHF});}finally{PBUSY=false;}load(cur);return;}
+  const sk=e.target.closest('[data-skip],[data-unskip]');
+  if(sk){const on=!!sk.dataset.skip,path=sk.dataset.skip||sk.dataset.unskip;
+    if(on&&!confirm('Прибрати папку з бекапу?\n\n'+path+'\n\nФайли на диску залишаться, просто не підуть у Google Фото.'))return;
+    sk.disabled=true;try{await api('/api/files/skip',{path,on});}finally{load(cur);}return;}
+  const p=e.target.closest('[data-prio]');if(p){if(PBUSY)return;PBUSY=true;const path=p.dataset.prio;p.disabled=true;
+    try{await api('/api/files/priority',{path,on:!prio.includes(path)});}finally{PBUSY=false;}load(cur);return;}
+  const d=e.target.closest('[data-p]');if(d){load(d.dataset.p);return;}
+  const tb=e.target.closest('#tabs button');if(tb){which=tb.dataset.w;[...$('tabs').children].forEach(b=>b.classList.toggle('sel',b==tb));off=0;files();}
+});
+$('pPrev').onclick=()=>{off=Math.max(0,off-PG);files();};
+$('pNext').onclick=()=>{off=Math.min((Math.ceil(total/PG)-1)*PG,off+PG);files();};
+let rT;$('pRange').oninput=e=>{off=+e.target.value*PG;$('pInfo').textContent=`${N(off+1)}–${N(Math.min(off+PG,total))} з ${N(total)}`;clearTimeout(rT);rT=setTimeout(files,150);};
+$('expBtn').onclick=async()=>{$('expMsg').textContent='Зберігаю…';const r=await api('/api/files/export',{path:cur});
+  $('expMsg').textContent=r.ok?`Збережено ${N(r.count)} шляхів у «Завантаження»: ${r.name}`:('Не вдалося: '+(r.msg||''));};
+load(null);
+
+// ---- дати ----
+const DG=[['ok','В порядку','дата зйомки є в метаданих або дата файлу збігається з папкою','var(--good)'],
+  ['fixed','Виправить програма','поставить дату з назви файлу або з папки','var(--cyan)'],
+  ['only','Лише дата зміни файлу','інших підказок немає — перевірте, чи дата правильна','var(--warn)'],
+  ['mismatch','Не збігається з папкою','дата в метаданих далеко від року/місяця папки — лишиться як є','#b48cc4']];
+let dSel=null,dOff=0,dTot=0,dPoll=null;
+async function dLoad(){
+  const r=await api('/api/files/dates'),c=r.counts.todo,j=r.job;
+  const n={ok:(c.meta||0)+(c.mtime||0),fixed:c.fixed||0,only:c.only||0,mismatch:c.mismatch||0};
+  $('dSum').textContent=[n.fixed?`${N(n.fixed)} виправить програма`:'',n.only?`${N(n.only)} перевірити`:'',n.mismatch?`${N(n.mismatch)} не збігається`:''].filter(Boolean).join(' · ');
+  $('dTiles').innerHTML=DG.map(g=>`<button data-g="${g[0]}" title="${g[1]}: ${g[2]}" ${g[0]==='ok'||!n[g[0]]?'disabled':''} class="${dSel===g[0]?'sel':''}"><b style="color:${g[3]}">${N(n[g[0]])}</b>${g[1]}</button>`).join('');
+  $('dBtn').disabled=j.busy;
+  $('dJob').textContent=j.busy?`Перевіряю: ${N(j.done)} з ${N(j.total)}`:(r.unchecked?`не перевірено: ${N(r.unchecked)}`:'');
+  clearTimeout(dPoll);if(j.busy)dPoll=setTimeout(dLoad,2000);else if(dSel)dRows();
+}
+async function dRows(){
+  const r=await api(`/api/files/dates_list?group=${dSel}&offset=${dOff}&limit=${PG}`);dTot=r.total;
+  $('dList').style.display='';
+  $('dListT').textContent=DG.find(g=>g[0]===dSel)[1]+` · ${N(r.total)} файлів`;
+  $('dRows').innerHTML=r.items.map(f=>{const how=f.how==='name'?'з назви':f.how==='folder'?'з папки':'';
+    const d=dSel==='fixed'?`${esc(f.mtime)} → <b>${esc(f.fix)}</b> <span class="muted">${how}</span>`:dSel==='mismatch'?`метадані: ${esc(f.meta)}`:`дата файлу: ${esc(f.mtime)}`;
+    return `<tr><td class="fn" translate="no" title="${esc(f.rel)}">${esc(f.name)}</td><td class="p hide-s" translate="no" title="${esc(f.rel)}">${esc(f.rel.slice(0,Math.max(0,f.rel.lastIndexOf('/'))))}</td><td style="text-align:right;white-space:nowrap">${d}</td></tr>`}).join('');
+  const pages=Math.max(1,Math.ceil(dTot/PG)),pg=Math.floor(dOff/PG);
+  $('dPager').style.display=dTot>PG?'':'none';$('dRange').max=pages-1;$('dRange').value=pg;
+  $('dPrev').disabled=pg<=0;$('dNext').disabled=pg>=pages-1;$('dInfo').textContent=`${N(dOff+1)}–${N(Math.min(dOff+PG,dTot))} з ${N(dTot)}`;
+}
+$('dTiles').onclick=e=>{const b=e.target.closest('button[data-g]');if(!b||b.disabled)return;dSel=dSel===b.dataset.g?null:b.dataset.g;dOff=0;
+  if(!dSel)$('dList').style.display='none';dLoad();};
+const fOpen=o=>{$('fBody').hidden=!o;$('fCard').classList.toggle('open',o);localStorage.pbFiles=o?'1':''};
+fOpen(!!localStorage.pbFiles);$('fTog').onclick=()=>fOpen($('fBody').hidden);
+const dOpen=o=>{$('dBody').hidden=!o;$('dCard').classList.toggle('open',o);localStorage.pbDates=o?'1':''};
+dOpen(!!localStorage.pbDates);
+$('dTog').onclick=()=>dOpen($('dBody').hidden);
+$('dBtn').onclick=async()=>{dOpen(true);$('dBtn').disabled=true;await api('/api/files/dates_check',{});
+  dLoad();[1500,4000,9000].forEach(t=>setTimeout(dLoad,t));};   // перевірка стартує у фоні — оновлюємо картку, навіть якщо вона завершилась миттєво
+$('dPrev').onclick=()=>{dOff=Math.max(0,dOff-PG);dRows();};
+$('dNext').onclick=()=>{dOff=Math.min((Math.ceil(dTot/PG)-1)*PG,dOff+PG);dRows();};
+let dT;$('dRange').oninput=e=>{dOff=+e.target.value*PG;clearTimeout(dT);dT=setTimeout(dRows,150);};
+dLoad();
+
+// ---------- джерела: папки й iPhone (перенесено з «Налаштувань») ----------
+const gb=b=>b>=1e12?(b/1e12).toFixed(2)+' ТБ':(b/1e9).toFixed(1)+' ГБ';
+const MN=['січ','лют','бер','кві','тра','чер','лип','сер','вер','жов','лис','гру'];
+async function spost(p,d){$('smsg').textContent='';try{const r=await(await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})})).json();
+  if(r.msg)$('smsg').innerHTML=`<span class="${r.ok?'good':'bad'}">${esc(r.msg)}</span>`;}catch(e){} stick();}
+async function stick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup')).json()}catch(e){return}try{localStorage.setItem('pbSetup',JSON.stringify(s))}catch(e){}}
+  {const K=s.phone_kind||'iphone',I=s.iphone||{},A=s.android||{},x=K==='iphone'?I:A;
+   document.querySelectorAll('#phSeg button').forEach(b=>b.classList.toggle('sel',b.dataset.k===K));
+   const need=K==='iphone'&&!I.available;
+   $('iphNo').style.display=need?'':'none';$('phMain').style.display=need?'none':'';
+   $('iphInst').disabled=!!I.installing;$('iphInstMsg').textContent=I.available?'':(I.msg||'');
+   $('howI').style.display=K==='iphone'?'':'none';$('howA').style.display=K==='iphone'?'none':'';$('phMonthsW').style.display=K==='iphone'?'':'none';
+   if(document.activeElement!==$('phOn'))$('phOn').checked=!!x.on;
+   if(document.activeElement!==$('phLive'))$('phLive').checked=I.skip_live!==false;
+   if(document.activeElement!==$('srcLive'))$('srcLive').checked=I.skip_live!==false;
+   if(document.activeElement!==$('phDups'))$('phDups').checked=x.skip_dups!==false;
+   const nm=K==='iphone'?'iPhone':(x.device||'Android'),GB=b=>(b/1e9).toFixed(1).replace('.',',')+' ГБ';
+   const busyB=x.busy&&x.bytes;$('phBarW').style.display=busyB?'':'none';
+   if(busyB)$('phBar').style.width=Math.min(100,(x.copied||0)/x.bytes*100)+'%';
+   const stuck=x.busy&&x.progress_at&&(Date.now()/1000-x.progress_at)>90;
+   let m=!x.on?'Вимкнено':busyB?`Копіюю з ${nm}: ${GB(x.copied||0)} з ${GB(x.bytes)}`:x.busy?(x.msg||'Перевіряю…'):x.failed?(x.msg||'Немає зв’язку'):x.at?`Усе скопійовано · перевірено о ${new Date(x.at*1000).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'})}`:'Чекає першої перевірки';
+   if(stuck)m=`Від телефона нічого не надходить ${Math.round((Date.now()/1000-x.progress_at)/60)} хв — натисніть «Перезапустити».`;
+   $('phMsg').textContent=m;$('phMsg').style.fontWeight=x.failed?'400':'';
+   const c=x.counts||{},tot=K==='iphone'?Object.values(c).reduce((a,b)=>a+b,0):x.files;
+   const ps=s.phone_sync||{};
+   $('phSum').textContent=x.on&&tot?[`на телефоні ${Number(tot).toLocaleString('uk-UA')}`,c.copied?`скопійовано ${c.copied}`:'',c.dup?`уже в бекапі ${c.dup}`:'',c.live?`живих відео пропущено ${c.live}`:'',ps.waiting?`чекають у черзі ${ps.waiting}`:''].filter(Boolean).join(' · '):'';
+   $('phBtns').style.display=x.on?'':'none';$('phSync').disabled=!!x.busy;
+   $('phRe').style.display=x.busy||x.failed?'':'none';$('phRe').className=stuck?'warnb':'';
+   if(K==='iphone'&&!$('iphMonths').contains(document.activeElement)){
+    $('iphMonths').innerHTML=(I.months||[]).map(m=>{const [y,mm]=m.month.split('-');const n2=MN[+mm-1]?MN[+mm-1]+' '+y:m.month;
+      return `<label><input type="checkbox" data-m="${m.month}" ${m.off_month?'':'checked'}><span><b>${n2}</b> · ${m.n} файлів · ${(m.bytes/1e9).toFixed(1)} ГБ</span></label>`}).join('')||'<span class="muted">З’явиться після першої перевірки.</span>';}
+   window.PHK=K;}
+  $('src').innerHTML=s.sources.length?s.sources.map(x=>`<li><code translate="no" title="${esc(x.path)}">${esc(x.path)}</code>${x.ok?'':'<span class="bad">недоступна</span>'}<button title="Прибирає папку зі списку бекапу. Самі файли на диску не видаляються." onclick='spost("/api/remove",{path:${JSON.stringify(x.path)}})'>прибрати</button></li>`).join(''):'<li class="muted">Папок ще немає</li>';
+  const sc=s.scan;$('scanBtn').disabled=sc.busy||!s.sources.length||s.running;
+  $('scanMsg').textContent=sc.busy?`Сканую… ${sc.files} файлів`:sc.at?`${sc.msg} Фото ${sc.photos}, відео ${sc.videos}, ${gb(sc.bytes)}.`:(s.work?'Список файлів готовий.':sc.msg||'');
+}
+try{const pl=localStorage.getItem('pbSetup');if(pl)stick(JSON.parse(pl)).catch(()=>{});}catch(e){}
+stick();setInterval(stick,3000);
+$('phSeg').onclick=e=>{const b=e.target.closest('button[data-k]');if(b)spost('/api/phone',{kind:b.dataset.k});};
+$('phOn').onchange=e=>spost('/api/'+(window.PHK||'iphone'),{on:e.target.checked});
+$('phLive').onchange=e=>{$('srcLive').checked=e.target.checked;spost('/api/iphone',{skip_live:e.target.checked});};
+$('srcLive').onchange=e=>{$('phLive').checked=e.target.checked;spost('/api/iphone',{skip_live:e.target.checked});};
+$('phDups').onchange=e=>spost('/api/'+(window.PHK||'iphone'),{skip_dups:e.target.checked});
+$('phSync').onclick=()=>spost('/api/'+(window.PHK||'iphone')+'/sync');
+$('phRe').onclick=()=>spost('/api/'+(window.PHK||'iphone')+'/restart');
+$('iphMonths').onchange=e=>{const c=e.target.closest('input[data-m]');if(c)spost('/api/iphone',{month:c.dataset.m,include:c.checked});};
+</script></body></html>

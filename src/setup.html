@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel Backup</title>
+<style>
+@font-face{font-family:Gilroy;src:url(/assets/Gilroy-Regular.ttf);font-weight:400}
+@font-face{font-family:Gilroy;src:url(/assets/Gilroy-SemiBold.ttf);font-weight:600}
+@font-face{font-family:Gilroy;src:url(/assets/Gilroy-Bold.ttf);font-weight:700}
+:root{--bg:#101119;--card:#171926;--ink:#fff;--ink2:#8c90a6;--line:#262a3d;--track:#232638;--accent:#ee3f72;--cyan:#44c9f2;--good:#3ddc97;--warn:#ffb84d;--bad:#ff5a4f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Gilroy,-apple-system,sans-serif}
+.wrap{max-width:1480px;margin:0 auto;padding:clamp(12px,2.4vw,28px) clamp(12px,2.4vw,28px) 32px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+header img{height:40px}
+h1{font-size:clamp(16px,1.9vw,22px);margin:0;white-space:nowrap}h1 em{font-style:normal;color:var(--accent)}
+header a{margin-left:auto;color:var(--ink2);text-decoration:none;font-weight:600;padding:7px 14px;border:1px solid var(--line);border-radius:99px}
+header a:hover{color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin-bottom:14px}
+.label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink2);margin-bottom:12px;display:flex;align-items:center;gap:10px}
+.label .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--track);color:var(--ink);font-size:12px}
+.label .ok{background:var(--good);color:#0b2a1d}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:9px 16px;cursor:pointer;background:var(--track);color:var(--ink)}
+button:hover{filter:brightness(1.2)}button:disabled{opacity:.45;cursor:default;filter:none}
+button.main{background:var(--accent)}button.stop{background:var(--bad)}
+.wf{display:flex;gap:12px;align-items:flex-start;margin-top:14px;cursor:pointer;line-height:1.4}
+.wf input{display:none}.wf .tg{flex:none;width:36px;height:20px;border-radius:99px;background:var(--track);position:relative;margin-top:1px;transition:.2s}
+.wf .tg:after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--ink2);transition:.2s}
+.wf input:checked+.tg{background:var(--accent)}.wf input:checked+.tg:after{left:19px;background:#fff}
+.warnb{background:var(--warn)!important;color:#1a1300!important}
+.isum{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.isum span{background:var(--track);border-radius:99px;padding:4px 11px;font-size:12.5px;color:var(--ink2)}.isum b{color:var(--ink)}
+.mlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px;max-height:340px;overflow:auto}
+.mlist label{display:flex;gap:8px;align-items:flex-start;background:var(--track);border-radius:10px;padding:8px 10px;cursor:pointer;font-size:13px;line-height:1.35}
+.mlist input{margin-top:2px;accent-color:var(--accent)}.mlist small{display:block;color:var(--ink2);font-size:11.5px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.muted{color:var(--ink2);font-size:13px}
+ul.src{list-style:none;padding:0;margin:0 0 12px}
+ul.src li{display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--track);border-radius:10px;margin-bottom:6px}
+ul.src li code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:inherit}
+ul.src li button{padding:4px 10px;font-size:12px;background:transparent;color:var(--ink2)}
+.bad{color:var(--bad)}.good{color:var(--good)}.warn{color:var(--warn)}
+ol.check{margin:8px 0 0;padding-left:20px;color:var(--ink2);font-size:13px}ol.check li{margin:3px 0}
+.big{font-size:20px;font-weight:700}
+#msg{min-height:20px;margin-top:10px}
+.pbfoot{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;margin-top:14px}
+.pbfoot .links{display:flex;gap:8px;flex-wrap:wrap}
+.pbfoot a{font-size:12px;font-weight:600;color:var(--ink2);text-decoration:none;padding:5px 12px;border:1px solid var(--line);border-radius:99px}
+.pbfoot a:hover{color:var(--ink)}.pbfoot a.don{color:#fff;background:var(--accent);border-color:var(--accent)}.pbfoot a.don:hover{filter:brightness(1.1)}
+
+@media(max-width:560px){header img{height:30px}header{gap:8px}header a{padding:5px 10px;font-size:13px}.card{padding:16px}.big{font-size:17px}}
+header{min-height:42px}header .nav{display:flex;gap:2px;background:var(--track);border-radius:99px;padding:3px;margin-left:16px}
+header .nav a{margin:0;padding:5px 14px;border:0;border-radius:99px;font-size:13px;font-weight:600;color:var(--ink2);text-decoration:none;white-space:nowrap}
+header .nav a:hover{color:var(--ink)}header .nav a.cur{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.35)}
+@media(max-width:620px){header .nav{margin-left:0;order:3;width:100%;justify-content:center}header .nav a{flex:1;text-align:center;padding:5px 8px}}
+header{align-items:center}
+@media(min-width:1100px){.wrap{display:grid;grid-template-columns:1fr 1fr;column-gap:14px;align-items:start}.wrap>header,.wrap>footer,.wrap>.card:nth-of-type(3){grid-column:1/-1}.wrap>#iphCard{grid-column:1/-1}}
+#thSel button{border:0!important;border-radius:8px!important;padding:6px 14px!important;font:inherit;font-weight:700;cursor:pointer;background:none!important;color:var(--ink2)!important;box-shadow:none!important}
+#thSel button.on{background:var(--card)!important;color:var(--ink)!important;box-shadow:0 1px 3px rgba(0,0,0,.18)!important}
+.thcard .muted{margin:0}
+.steps{margin:10px 0 0;padding-left:18px;color:var(--muted)}.steps li{margin:0 0 8px;line-height:1.45}
+#phCard{position:relative;overflow:hidden}#phCard>*:not(.pxart){position:relative;z-index:1}
+#phCard .pxart{position:absolute;right:-10px;bottom:-40px;height:300px;width:auto;color:var(--ink);opacity:.07;transform:rotate(-8deg);pointer-events:none;z-index:0}
+</style></head><body><div class="wrap">
+<header><img src="/assets/logo.png" alt=""><h1>Pixel <em>Backup</em></h1><nav class="nav"><a href="/">Прогрес</a><a href="/files">Файли</a><a href="/setup" class="cur">Налаштування</a></nav></header>
+
+<div class="card thcard" style="grid-column:1/-1;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-top:14px;padding-bottom:14px"><b>Вигляд</b><div class="thsel" id="thSel" style="display:inline-flex;gap:4px;margin:0;padding:3px;border-radius:10px;background:var(--track)">
+<button data-th="apple" title="Інтерфейс у стилі Apple: усі дані, графіки й превʼю.">Apple</button><button data-th="minimal" title="Лише головне: відсоток, час до кінця, поточні частини й телефон.">Мінімалізм</button><button data-th="classic" title="Попередній вигляд програми.">Класичний</button></div>
+<div class="muted">Змінюється лише вигляд — бекап не перезапускається.</div></div>
+<div class="card" id="phCard" style="grid-column:1/-1">
+  <svg class="pxart" viewBox="0 0 80 160" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="76" height="156" rx="11"/><path d="M2 62H78" /><path d="M2 13a11 11 0 0 1 11-11h54a11 11 0 0 1 11 11v49H2z" fill="currentColor" fill-opacity=".18" stroke="none"/><circle cx="17" cy="16" r="6"/><circle cx="17" cy="16" r="2.6"/><circle cx="31" cy="16" r="2.4"/><circle cx="40" cy="44" r="8.5"/><path d="M44.6 134.2a5.4 5.4 0 1 1-1.6-4.1M40.2 134h5" stroke-width="1.4"/></svg>
+  <div class="label"><span class="n" id="n1">1</span>Телефон</div>
+  <div id="phone" class="big">…</div>
+  <div class="muted" id="phoneSub"></div>
+  <label class="wf"><input type="checkbox" id="wifiOn"><span class="tg"></span><span><b>Підключення по Wi‑Fi</b><br><span class="muted" id="wifiSub">Телефон працюватиме без кабелю.</span></span></label>
+  <div class="row" style="margin-top:10px"><button title="Завантажує з сайту Google інструмент ADB (близько 10 МБ), через який програма керує телефоном. Встановлюється в папку програми." id="adbBtn" onclick="post('/api/install-adb')">Встановити ADB</button><span class="muted" id="adbMsg"></span></div>
+    <details id="phHow" style="margin-top:12px"><summary class="muted" style="cursor:pointer">Як підготувати телефон</summary>
+  <ol class="check">
+    <li>Потрібен оригінальний Google Pixel або Pixel XL (2016): лише він вивантажує в Google Фото в оригінальній якості без витрати місця.</li>
+    <li>У Google Фото увімкніть «Резервне копіювання» на потрібний акаунт.</li>
+    <li>Налаштування → Про телефон → 7 разів торкніться «Номер збірки» → увімкнуться параметри розробника.</li>
+    <li>Параметри розробника: увімкніть «Налагодження USB» і «Не вимикати екран під час заряджання».</li>
+    <li>Підключіть телефон кабелем і на телефоні дозвольте налагодження для цього Mac.</li>
+    <li>Телефон має бути на Wi‑Fi і на зарядці.</li>
+    <li>Мова телефона — English: програма читає англійські написи Google Фото («Backup complete»).</li>
+  </ol></details>
+</div>
+
+<style>#msg:empty{display:none}</style><div id="msg" class="muted" style="grid-column:1/-1"></div>
+<div class="card" style="display:none">
+  <div class="label"><span class="n" id="n3">2</span>Бекап</div>
+  <div class="row" id="ctlRow"><button title="Запускає бекап: файли частинами копіюються на телефон, а Google Фото вивантажує їх у хмару. Продовжує з того місця, де зупинився." class="main" id="startBtn" onclick="post('/api/start')">Почати бекап</button>
+    <button title="Зупиняє бекап на Pixel. Незавершена частина видаляється з телефона й скопіюється знову після «Почати бекап». Уже вивантажене не втрачається. Копіювання з iPhone не зупиняє." class="stop" id="stopBtn" onclick="post('/api/stop')">Зупинити</button><button id="reBtn" onclick="post('/api/restart')" title="Зупинити й одразу запустити знову — якщо щось зависло. Бекап продовжиться з того ж місця.">↻ Перезапустити</button>
+    <span id="runState" class="muted"></span></div>
+  <div class="muted" id="runHint" style="display:none;margin-top:2px">● Бекап працює. Призупинити чи перезапустити — кнопками вгорі сторінки «Прогрес».</div>
+  <div class="muted" style="margin-top:10px">Поки йде бекап, Mac не засинає. Після зупинки наступний запуск продовжить з місця, де зупинились.</div>
+  <div class="row" style="margin-top:14px"><button title="Закриває вікно і зупиняє програму разом з бекапом. Наступного разу бекап продовжиться з того ж місця." onclick="if(window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.pb){webkit.messageHandlers.pb.postMessage('quit')}else if(confirm('Зупинити бекап і закрити програму?'))post('/api/quit')">Закрити програму</button>
+  </div>
+  <details class="more" style="margin-top:12px"><summary class="muted">Додатково</summary><div class="muted" id="stateDir" style="margin-top:6px"></div></details>
+</div>
+<div class="card" id="fillCard">
+  <div class="label">Заповнити телефон</div>
+  <ul class="steps">
+    <li>Кнопка справа вгорі на сторінці «Прогрес».</li>
+    <li>Телефон заповнюється до 3 ГБ вільного, приблизно за годину.</li>
+    <li>Далі Pixel вивантажує сам кілька годин, а потім програма дозаповнює його знову.</li>
+    <li>Повторне натискання вимикає режим: те, що вже на телефоні, довантажиться, далі — по одній частині.</li>
+  </ul>
+</div>
+<div class="card" id="lanCard">
+  <div class="label">Перегляд з iPhone</div>
+  <div class="muted" id="lanUrl"></div>
+</div>
+<footer class="pbfoot"><span class="muted">Pixel Backup · автор Любомир Гаврильчак</span><span class="links"><a href="https://www.instagram.com/iamlubart/" target="_blank" rel="noopener">Instagram @iamlubart</a><a class="don" href="https://send.monobank.ua/jar/6WUFX7Mb1" target="_blank" rel="noopener">♥ Підтримати на банку</a></span></footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const gb=b=>b>=1e12?(b/1e12).toFixed(2)+' ТБ':(b/1e9).toFixed(1)+' ГБ';
+async function post(p,d){$('msg').textContent='';try{const r=await(await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})})).json();
+  if(r.msg)$('msg').innerHTML=`<span class="${r.ok?'good':'bad'}">${esc(r.msg)}</span>`;}catch(e){} tick();}
+function done(id,ok){const el=$(id);if(!el)return;if(!el.dataset.n)el.dataset.n=el.textContent;el.classList.toggle('ok',!!ok);el.textContent=ok?'✓':el.dataset.n;}
+async function tick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup')).json()}catch(e){$('phone').textContent='Програма не відповідає';return}
+  try{localStorage.setItem('pbSetup',JSON.stringify(s))}catch(e){}}
+  const p=s.phone,M={'no-adb':['ADB не встановлено','Натисніть «Встановити ADB» — програма завантажить його з сайту Google.','bad'],
+    none:['Телефон не підключено','Підключіть Pixel кабелем або ввімкніть Wi‑Fi нижче.','bad'],unauthorized:['Дозвольте налагодження на телефоні','На екрані телефона натисніть «Дозволити».','warn'],
+    offline:['Телефон не відповідає','Від\'єднайте й під\'єднайте кабель.','warn'],many:['Підключено кілька телефонів','Залиште один.','warn'],error:['Помилка ADB','','bad']};
+  if(p.state==='device'){$('phone').innerHTML=`<span class="good">${esc(p.model||'Телефон')}</span> · Android ${esc(p.android||'?')}`;
+    $('phoneSub').innerHTML=(p.pixel1?'':'<span class="warn">Це не оригінальний Pixel (2016): Google Фото рахуватиме місце в акаунті. </span>')+(p.photos?'Google Фото встановлено.':'<span class="bad">Google Фото не знайдено.</span>');}
+  else{const m=M[p.state]||[p.state,'','warn'];$('phone').innerHTML=`<span class="${m[2]}">${m[0]}</span>`;$('phoneSub').textContent=m[1];}
+  $('adbBtn').style.display=p.adb?'none':'';$('adbBtn').disabled=s.adb_job.busy;$('adbMsg').textContent=s.adb_job.msg||'';
+  done('n1',p.state==='device');
+  if(document.activeElement!==$('wifiOn'))$('wifiOn').checked=!!p.wifi;
+  $('wifiSub').innerHTML=!p.wifi?'Телефон працюватиме без кабелю. Кабель потрібен лише один раз — і ще раз після перезапуску телефона.'
+    :p.link==='wifi'?`<span class="good">Підключено по Wi‑Fi</span> · ${esc(p.wifi_ip||'')}`
+    :p.link==='usb'?(p.wifi_ip?`Зараз кабелем. Можна від’єднати — продовжить по Wi‑Fi (${esc(p.wifi_ip)}).`:'Зараз кабелем. Wi‑Fi увімкнеться за хвилину — потім кабель можна від’єднати.')
+    :p.wifi_ip?`Шукаю телефон у мережі (${esc(p.wifi_ip)})… Якщо його перезапускали — підключіть кабелем на кілька секунд.`:'Підключіть телефон кабелем один раз — програма ввімкне Wi‑Fi.';
+  $('startBtn').disabled=s.running||!s.work||p.state!=='device';$('stopBtn').disabled=!s.running;$('reBtn').disabled=!s.running;
+  $('runState').innerHTML=s.running?'<span class="good">● Бекап працює</span> — прогрес на сторінці «Прогрес»':s.work?'Зупинено':'Спершу додайте папки з фото на сторінці <a href="/files">«Файли»</a>';
+  done('n3',s.running);$('ctlRow').style.display=s.running?'none':'';$('runHint').style.display=s.running?'':'none';$('stateDir').textContent='Дані програми: '+s.state_dir;
+  [...$('thSel').children].forEach(b=>b.classList.toggle('on',b.dataset.th===(s.theme||'apple')));
+  $('lanUrl').innerHTML=s.lan_url?`Прогрес на iPhone чи іншому телефоні в цій Wi‑Fi мережі (лише перегляд): <b translate="no" style="user-select:all">${s.lan_url}</b>`+(s.lan_qr?`<div style="margin-top:8px;display:flex;gap:12px;align-items:center"><div style="flex:none;width:132px;height:132px;border-radius:8px;overflow:hidden;line-height:0">${s.lan_qr}</div><span>Наведіть камеру iPhone на код — відкриється прогрес. Потім «Поділитися» → «На початковий екран».</span></div>`:''):'';}
+try{const pl=localStorage.getItem('pbSetup');if(pl)tick(JSON.parse(pl)).catch(()=>{});}catch(e){}
+tick();setInterval(tick,2000);
+$('wifiOn').onchange=e=>post('/api/wifi',{on:e.target.checked});
+$('thSel').onclick=async e=>{const b=e.target.closest('[data-th]');if(!b)return;await fetch('/api/theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:b.dataset.th})});location.reload();};
+</script></body></html>

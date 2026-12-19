@@ -1,0 +1,11 @@
+dist/
+__pycache__/
+*.pyc
+.DS_Store
+# шрифти з платною ліцензією
+assets/Gilroy-*.ttf
+# робочі дані програми (списки файлів, журнали) — ніколи не публікуються
+*.tsv
+log.txt
+*_err.txt
+server.txt

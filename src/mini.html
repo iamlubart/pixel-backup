@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8"><title>Pixel Backup</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#101119;--card:#181a24;--ink:#f2f2f5;--muted:#8b8d9a;--track:#262836;--accent:#e2496f;--blue:#5ab4e5;--good:#5fd38d;--warn:#f0b44c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:12px/1.35 Gilroy,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none;cursor:default}
+.w{padding:8px 14px 12px;display:flex;flex-direction:column;gap:8px;height:100%}
+.top{display:flex;align-items:center;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:11px;padding:3px 9px;border-radius:99px;background:var(--track)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.on .dot{background:var(--good);animation:pulse 2s infinite}.warn .dot{background:var(--warn)}
+@keyframes pulse{50%{opacity:.35}}
+.exp{margin-left:auto;border:0;background:var(--track);color:var(--ink);width:26px;height:22px;border-radius:7px;cursor:pointer;display:grid;place-items:center}
+.exp:hover{background:#30323f}
+.hero{display:flex;align-items:baseline;gap:8px}
+.pct{font-size:26px;font-weight:700;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.eta{font-size:15px;font-weight:700;color:var(--accent);margin-left:auto;font-variant-numeric:tabular-nums}
+.eta small,.muted{color:var(--muted);font-weight:400;font-size:11px}
+.bar{height:5px;border-radius:99px;background:var(--track);overflow:hidden}
+.bar i{display:block;height:100%;width:0;border-radius:99px;background:var(--accent);transition:width .6s}
+.bar.b i{background:var(--blue)}
+.row{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
+.row b{font-weight:700}
+.row .r{margin-left:auto;font-variant-numeric:tabular-nums}
+.lbl{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:11px}
+.lbl::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.lbl.b::before{background:var(--blue)}
+.sec{display:flex;flex-direction:column;gap:5px}
+.sub{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.foot{margin-top:auto;display:flex;gap:10px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.foot span b{color:var(--ink);font-weight:700}
+</style></head><body><div class="w">
+<div class="top"><span class="pill" id="pill"><span class="dot"></span><span id="pillT">…</span></span>
+<button class="exp" id="exp" title="Повне вікно"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></button></div>
+<div class="sec"><div class="hero"><span class="pct" id="pct">—</span><span class="eta" id="eta">—</span></div>
+<div class="bar"><i id="bar"></i></div></div>
+<div class="sub"><span id="upR">—</span><span id="cnt"></span></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const nf=n=>Number(n||0).toLocaleString('uk-UA');
+const gb=b=>b>=1e12?(b/1e12).toFixed(2)+' ТБ':b>=1e9?(b/1e9).toFixed(1)+' ГБ':Math.round((b||0)/1e6)+' МБ';
+const dur=s=>{s=Math.max(0,s|0);const d=s/86400|0,h=s%86400/3600|0,m=s%3600/60|0;return d?`${d} д ${h} год`:h?`${h} год ${m} хв`:`${Math.max(1,m)} хв`;};
+$('exp').onclick=()=>{try{webkit.messageHandlers.pb.postMessage('mini:off');}catch(e){location.href='/';}};
+async function tick(){
+  try{
+    const s=await (await fetch('/api/status',{cache:'no-store'})).json();
+    const ph=s.phone||{},c=s.current||{},L=c.live,st=s.stage||{};
+    let pill='Зупинено',cls='';
+    if(s.finished){pill='Готово';cls='on';}
+    else if(s.running&&ph.connected===false){pill='Немає телефона';cls='warn';}
+    else if(s.running){pill='Працює';cls='on';}
+    $('pill').className='pill '+cls;$('pillT').textContent=pill;
+    const live=L&&s.running?Math.min(L.sent||0,L.size||0):0;
+    const p=s.total_bytes?(s.done_bytes+live)/s.total_bytes*100:0;
+    $('pct').textContent=p.toFixed(1).replace('.',',')+'%';$('bar').style.width=p+'%';
+    $('eta').textContent=s.running&&s.eta?dur(s.eta):'';
+    const up=s.running&&L&&(L.rate||0)>5e4;
+    const r=c.recent||[],ph=s.running&&r.length&&r.filter(x=>/^(\.\/)?@(iphone|android)\//.test(x.key||'')).length>=r.length/2;
+    const who=ph?(/@iphone/.test(r[0].key)?'iPhone':'Android')+' → Google Фото':'Google Фото';
+    $('upR').textContent=!s.running?'':up?`${who} · ${(L.rate/1e6).toFixed(1).replace('.',',')} МБ/с`:`${who} · чекає`;
+    $('cnt').textContent=s.running&&s.eta?'до кінця':'';
+  }catch(e){$('pillT').textContent='Немає зв’язку';$('pill').className='pill warn';}
+}
+tick();setInterval(tick,3000);
+</script></body></html>
