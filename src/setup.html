@@ -58,6 +58,7 @@ header{align-items:center}
 .steps{margin:10px 0 0;padding-left:18px;color:var(--muted)}.steps li{margin:0 0 8px;line-height:1.45}
 #phCard{position:relative;overflow:hidden}#phCard>*:not(.pxart){position:relative;z-index:1}
 #phCard .pxart{position:absolute;right:-10px;bottom:-40px;height:300px;width:auto;color:var(--ink);opacity:.07;transform:rotate(-8deg);pointer-events:none;z-index:0}
+.faq{margin:8px 0 0;padding:0;list-style:none;font-size:13px;line-height:1.45;color:var(--ink2)}.faq li{margin:0 0 10px}.faq b{color:var(--ink);font-weight:600}
 </style></head><body><div class="wrap">
 <header><img src="/assets/logo.png" alt=""><h1>Pixel <em>Backup</em></h1><nav class="nav"><a href="/">Прогрес</a><a href="/files">Файли</a><a href="/setup" class="cur">Налаштування</a></nav></header>
 
@@ -80,7 +81,8 @@ header{align-items:center}
     <li>Підключіть телефон кабелем і на телефоні дозвольте налагодження для цього Mac.</li>
     <li>Телефон має бути на Wi‑Fi і на зарядці.</li>
     <li>Мова телефона — English: програма читає англійські написи Google Фото («Backup complete»).</li>
-  </ol></details>
+  </ol>
+  </details>
 </div>
 
 <style>#msg:empty{display:none}</style><div id="msg" class="muted" style="grid-column:1/-1"></div>
@@ -95,18 +97,21 @@ header{align-items:center}
   </div>
   <details class="more" style="margin-top:12px"><summary class="muted">Додатково</summary><div class="muted" id="stateDir" style="margin-top:6px"></div></details>
 </div>
-<div class="card" id="fillCard">
-  <div class="label">Заповнити телефон</div>
-  <ul class="steps">
-    <li>Кнопка справа вгорі на сторінці «Прогрес».</li>
-    <li>Телефон заповнюється до 3 ГБ вільного, приблизно за годину.</li>
-    <li>Далі Pixel вивантажує сам кілька годин, а потім програма дозаповнює його знову.</li>
-    <li>Повторне натискання вимикає режим: те, що вже на телефоні, довантажиться, далі — по одній частині.</li>
-  </ul>
-</div>
 <div class="card" id="lanCard">
   <div class="label">Перегляд з iPhone</div>
   <div class="muted" id="lanUrl"></div>
+</div>
+<div class="card" id="faqCard">
+  <div class="label">Що варто знати</div>
+  <ul class="faq">
+    <li><b>Рожеві чи зелені відео на Pixel — це нормально.</b> Pixel 2016 не вміє показувати деякі сучасні відео (HDR, 10-біт). У Google Фото вони вивантажуються в оригіналі й виглядають правильно.</li>
+                <li><b>Не залишайте акаунт без діла.</b> Google може видалити акаунт, у який 2 роки ніхто не входив, разом із фото. Достатньо хоч зрідка ним користуватися.</li>
+    <li><b>Фото, які лежать лише в iCloud, не потраплять у бекап.</b> Якщо на iPhone увімкнено «Фото iCloud» з параметром «Оптимізувати сховище», старі фото й відео зберігаються на самому iPhone лише як зменшені копії, а оригінали — в iCloud. Програма забирає файли тільки з iPhone, тож такі фото пропустить. Щоб забрати все: на iPhone відкрийте Параметри → ваше ім’я → iCloud → Фото й виберіть «Завантажувати й зберігати оригінали». Коли iPhone докачає оригінали (потрібне вільне місце), програма їх забере.</li>
+    <li><b>«iPhone не відповідає» — це нормально.</b> Програма забирає фото з iPhone через домашню Wi‑Fi мережу, без кабелю. Коли iPhone заблокований і лежить без діла, він перестає відповідати в мережі. Програма сама пробує знову кожні кілька хвилин і забере нові фото, щойно iPhone з’явиться в мережі, наприклад коли ви його розблокуєте.</li>
+    <li><b>Стежити за прогресом можна, не тримаючи вікно відкритим.</b> Кнопка міні-вікна на сторінці «Прогрес» (поруч із «Призупинити») відкриває маленьке вікно поверх інших програм: відсоток, швидкість і час до кінця. А у верхньому рядку меню Mac, біля годинника, завжди видно «Pixel» з відсотком і поточною швидкістю — натисніть на нього, щоб відкрити меню програми.</li>
+    <li><b>Вікно можна закрити</b> — бекап іде далі, а Mac не засинає, поки бекап працює.</li>
+    <li><b>Час до кінця — оцінка</b> за середньою швидкістю останніх 3 годин.</li>
+  </ul>
 </div>
 <footer class="pbfoot"><span class="muted">Pixel Backup · автор Любомир Гаврильчак</span><span class="links"><a href="https://www.instagram.com/iamlubart/" target="_blank" rel="noopener">Instagram @iamlubart</a><a class="don" href="https://send.monobank.ua/jar/6WUFX7Mb1" target="_blank" rel="noopener">♥ Підтримати на банку</a></span></footer>
 </div>

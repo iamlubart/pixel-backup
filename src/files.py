@@ -180,7 +180,21 @@ def tree(state, path=None):
                 left_v += 1
     return {"path": path, "root": r, "stat": _stat(dirs[path]), "total": _stat(total), "dirs": kids,
             "left_kinds": {"photo": left_p, "live": left_live, "video": left_v},
-            "loose": _stat(loose) if loose[0] else None, "crumbs": crumbs[::-1], "priority": read_priority(state)}
+            "loose": _stat(loose) if loose[0] else None, "crumbs": crumbs[::-1], "priority": read_priority(state),
+            # скільки ще не вивантажено в першочергових папках (0 — усе вже в Google Фото або папка порожня)
+            "prio_left": {q: (dirs[q][0] - dirs[q][2] - dirs[q][4]) if q in dirs else 0
+                          for q in read_priority(state) if q != "@photos"},
+            # те саме для доданих папок: повністю вивантажені сторінка ховає зі списку
+            "src_left": _src_left(state, dirs)}
+
+
+def _src_left(state, dirs):
+    try:
+        import json as _j
+        srcs = [x["path"].rstrip("/") for x in _j.load(open(os.path.join(state, "config.json"), encoding="utf-8")).get("sources", [])]
+    except Exception:
+        return {}
+    return {q: (dirs[q][0] - dirs[q][2] - dirs[q][4], dirs[q][2]) for q in srcs if q in dirs}
 
 
 def listing(state, path, which="todo", offset=0, limit=200):

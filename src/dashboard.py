@@ -289,64 +289,6 @@ def idle_report():
     return v
 
 
-CLEAN = {}   # {"keep": 7, "w": 0, "at": час} — яку очистку iPhone попросили з телефона
-
-
-def cleanup_arm(raw_path):
-    m = re.search(r"[?&]keep=(\d+)", raw_path)
-    CLEAN.clear(); CLEAN.update(keep=min(int(m.group(1)), 3650) if m else 0, w=0, at=time.time())
-    return b"ok"
-
-
-def cleanup_txt(raw_path):
-    """Для Команди «Очистити iPhone». ?q=k7w2 — лишити зняте за 7 днів, порція №2; &part=start|end|next.
-    Без part — рядки «K:НАЗВА#ДАТА#» цієї порції; порожньо — нічого не робити."""
-    import re as _re
-    c = globals().get("control")
-    if not c:
-        return b""
-    part = (_re.search(r"[?&]part=(\w+)", raw_path) or [None, ""])[1]
-    if "q=auto" in raw_path:                 # що чистити — запам'ятала кнопка на сторінці (cleanup-arm)
-        if not CLEAN or time.time() - CLEAN.get("at", 0) > 900:
-            return b""                       # кнопку не натискали 15 хв — нічого не робити
-        keep, w = CLEAN.get("keep", 0), CLEAN.get("w", 0)
-    else:
-        m = _re.search(r"[?&]q=k(\d+)(?:w(\d+))?", raw_path) or _re.search(r"[?&]keep=(\d+)()", raw_path)
-        keep = min(int(m.group(1)), 3650) if m else 0
-        w = int(m.group(2)) if m and m.group(2) else 0
-    wins = c.cleanup_windows(keep)
-    if w >= len(wins):
-        return b""
-    a, b, its = wins[w]
-    fmt = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)).encode()
-    if part == "start":
-        return fmt(a)
-    if part == "end":
-        return fmt(b)
-    if part == "next":
-        if "q=auto" in raw_path:
-            CLEAN["w"] = w + 1; CLEAN["at"] = time.time()
-        return f"k{keep}w{w + 1}".encode() if w + 1 < len(wins) else b""
-    try:
-        c.log(f"iPhone: Команда взяла порцію {w + 1} з {len(wins)} — {len(its)} фото й відео ({sum(i[1] for i in its) / 1e9:.1f} ГБ)"
-              + (f", зняте за останні {keep} дн. лишається." if keep else "."))
-    except Exception:
-        pass
-    return ("\n".join(k for i in its for k in i[2:]) + "\n").encode()
-
-
-def _cleanup_sum():
-    c = globals().get("control")
-    try:
-        if not c or c.phone_kind(c.load_cfg()) != "iphone":
-            return None
-        n, b, _ = c.cleanup_pick(0)
-        n7, b7, _ = c.cleanup_pick(7)
-        return {"count": n, "bytes": b, "count7": n7, "bytes7": b7}
-    except Exception:
-        return None
-
-
 def _phone_sync():
     c = globals().get("control")
     try:
@@ -510,7 +452,7 @@ def status():
     except Exception:
         attn = []
     return {
-        "now": now, "running": running, "finished": finished, "attention": attn, "events": (globals().get("control").EVENTS if globals().get("control") else []), "phone_sync": _phone_sync(), "cleanup": _cleanup_sum(), "fill": os.path.exists(os.path.join(STATE, "fill_phone")),
+        "now": now, "running": running, "finished": finished, "attention": attn, "events": (globals().get("control").EVENTS if globals().get("control") else []), "phone_sync": _phone_sync(), "fill": os.path.exists(os.path.join(STATE, "fill_phone")),
         "started": ts(log[0][:19]) if log else None, "active": active_time(log),
         "disconnected_since": disconnected_at,
         "total": total, "done": len(done),
@@ -549,7 +491,6 @@ header .nav a:hover{color:var(--ink)}header .nav a.cur{background:var(--card);co
 .hctl button{font:inherit;font-size:13px;font-weight:700;border:0;border-radius:99px;padding:6px 14px;cursor:pointer;background:var(--track);color:var(--ink)}
 .hctl button.go{background:var(--accent);color:#fff}.hctl button:disabled{opacity:.5;cursor:default}
 .hctl #hcRe,.hctl #hcMini{padding:6px 11px;line-height:0}
-.hctl #hcFill{display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 8px}.hctl #hcFill .sw{position:relative;flex:none;width:28px;height:16px;border-radius:99px;background:color-mix(in srgb,var(--ink) 25%,transparent);transition:background .2s}.hctl #hcFill .sw::after{content:'';position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:transform .2s}.hctl #hcFill.on .sw{background:var(--accent)}.hctl #hcFill.on .sw::after{transform:translateX(12px)}
 .hctl .i{display:none;line-height:0}.hctl .i svg{vertical-align:-1px}
 @media(max-width:900px){header .pill .rt{display:none}header .nav{margin-left:6px}}
 @media(max-width:560px){.hctl .i{display:inline}.hctl .t{display:none}.hctl #hcGo{padding:6px 12px}.hctl{margin-left:0}}
@@ -738,16 +679,17 @@ svg text{fill:var(--ink2);font-size:11px}
 @media(max-width:620px){.card{padding:16px}.grid{gap:14px}.lanes{gap:22px}}
 .psrc{font-size:11px;font-weight:700;color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);border-radius:99px;padding:2px 8px;margin-left:6px}.psrc:empty{display:none}</style></head><body><div class="wrap">
 <header><img class="logo" src="/assets/logo.png" alt=""><h1>Pixel <em>Backup</em></h1><nav class="nav"><a href="/" class="cur">Прогрес</a><a href="/files">Файли</a><a href="/setup">Налаштування</a></nav><span class="pill" id="state" style="margin-left:auto;font-variant-numeric:tabular-nums" title="Стан бекапу і скільки часу він реально працював (паузи не рахуються)"><span class="dot" id="stDot"></span><span id="stTxt">…</span><span class="rt" id="runtime"></span></span></header>
+<div id="tipVid" class="alrt" style="display:none;background:rgba(68,201,242,.08);box-shadow:inset 0 0 0 1px rgba(68,201,242,.35)"><div style="flex:1"><b>Відео на Pixel можуть виглядати рожевими чи зеленими — це нормально.</b> <span>Pixel 2016 не вміє показувати деякі сучасні відео (HDR, 10-біт), але в Google Фото вони вивантажуються в оригіналі й виглядають правильно. Більше — у «Налаштування» → «Що варто знати».</span></div><button id="tipVidX" style="flex:none;background:var(--track);color:var(--ink);border:0;border-radius:99px;padding:7px 16px;font:inherit;font-weight:600;font-size:13px;cursor:pointer">Зрозуміло</button></div>
 <div id="alerts"></div>
 <div class="grid">
   <div class="card c12 sum">
     <div class="top">
       <div class="big"><div class="hero" id="pct">—</div><span>завантажено</span></div>
       <div class="big"><div class="hero" id="sEta">—</div><span>до кінця</span></div>
-      <span class="hctl"><button id="hcMini" title="Міні-вікно: маленьке вікно поверх інших, щоб стежити за бекапом" aria-label="Міні-вікно"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14"/></svg></button><button id="hcGo" title="">…</button><button id="hcFill" title="Перед тим як вимкнути Mac: заповнити пам'ять телефона файлами (лишається 3 ГБ вільного, щоб Pixel працював без гальм), щоб Google Фото мав роботу на кілька годин без комп'ютера. Поки Mac увімкнений, телефон дозаповнюється сам: коли все вивантажено — програма прибирає вивантажене і заповнює знову. Натисніть ще раз, щоб вимкнути.">Заповнити телефон</button><button id="hcRe" title="Зупинити й одразу запустити бекап знову — якщо щось зависло. Бекап продовжиться з того ж місця.">↻</button></span>
+      <span class="hctl"><button id="hcMini" title="Міні-вікно: маленьке вікно поверх інших, щоб стежити за бекапом" aria-label="Міні-вікно"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14"/></svg></button><button id="hcGo" title="">…</button><button id="hcRe" title="Зупинити й одразу запустити бекап знову — якщо щось зависло. Бекап продовжиться з того ж місця.">↻</button></span>
     </div>
     <div class="bar"><i id="pbar" style="width:0"></i></div>
-    <div class="kpis"><span id="pctsub"></span><span id="sSpeed"></span><span id="sPhone" style="display:none"></span><span id="sParts" title="Номер поточної частини / орієнтовно всього (частина — до 4 ГБ відео або 2 ГБ фото, не більше 600 файлів)"></span><span id="sFiles"></span></div>
+    <div class="kpis"><span id="pctsub"></span><span id="sSpeed"></span><span id="sPhone" style="display:none"></span><span id="sParts" title="Номер поточної частини / орієнтовно всього (частина — до 6 ГБ відео або 2 ГБ фото, не більше 600 файлів)"></span><span id="sFiles"></span></div>
   </div>
   <div class="card c8 left">
     <div class="label">Частини в роботі <span class="lhint">два процеси йдуть одночасно</span></div>
@@ -890,6 +832,7 @@ async function tick(pre){
   PAUSED=!!(s.running&&!s.finished&&(s.disconnected_since||(s.phone&&!s.phone.connected)));
   try{drawPui(s);}catch(e){}
   if(s.active&&s.active.last){ACTIVE=s.active; RUNNING=!!s.running&&!s.finished; tickRuntime();}
+  {let seen=0;try{seen=localStorage.getItem('pbTipVid');}catch(e){}$('tipVid').style.display=s.running&&!seen?'':'none';}
   $('stDot').style.background=col;$('stTxt').textContent=st;
   // загальний
   const pctB=s.total_bytes?s.done_bytes/s.total_bytes:null, pctF=s.total?s.done/s.total:0;
@@ -978,8 +921,8 @@ async function tick(pre){
     $('cpBar').style.width=(ready?100:Math.min(100,cp.bytes/Math.max(cp.limit,1)*100))+'%';
     $('cpMain').textContent=`${fmtB(cp.bytes)}${ready?'':' з '+fmtB(cp.limit)} · ${fmtN(cp.files)} файлів`;
     const left=(cp.limit-cp.bytes)/Math.max(cp.copy_speed,1);
-    $('cpSub').title=ready&&up&&!window.PBFILL?`Уже на телефоні. Піде в Google Фото, щойно завершиться частина № ${up.no}. Наступну частину почну копіювати після цього — щоб не переповнити пам'ять телефона.`:'';
-    $('cpSub').textContent=ready?(window.PBFILL?'Зараз піде на телефон':up?`Чекає черги — піде після частини № ${up.no}`:'Зараз піде в Google Фото')
+    $('cpSub').title=ready&&up&&!false?`Уже на телефоні. Піде в Google Фото, щойно завершиться частина № ${up.no}. Наступну частину почну копіювати після цього — щоб не переповнити пам'ять телефона.`:'';
+    $('cpSub').textContent=ready?(false?'Зараз піде на телефон':up?`Чекає черги — піде після частини № ${up.no}`:'Зараз піде в Google Фото')
       :(cp.copy_speed>1e5&&cp.bytes>0?`${(cp.copy_speed/1e6).toFixed(1)} МБ/с · до кінця ≈ ${fmtDur(left)}`:'Починається…');
     // зависання: розмір частини не росте 8+ хв, хоча телефон на зв'язку (пауза на час індексації — кілька хвилин)
     if(!ready){const k=cp.no+':'+cp.bytes;if(k!==CPW.k){CPW.k=k;CPW.t=Date.now();}
@@ -995,8 +938,13 @@ async function tick(pre){
   }
   }
   // телефон
-  const p=s.phone;
-  const IC={usb:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v14M8 6l4-4 4 4M7 12v3h10v-3"/><circle cx="12" cy="19" r="2.5"/></svg>',
+  const p=Object.assign({},s.phone);
+  // телефон іноді не встигає відповісти на одне з питань (кабель, батарея, температура…) — тоді беремо останнє відоме
+  // значення (до 2 хв), щоб блок «Телефон» не стрибав
+  {const K=['usb','battery','charging','left_min','temp','free_gb','total_gb','wifi','rssi','freq'],L=window.PHLAST||{};
+   if(p.connected){K.forEach(k=>{if(p[k]==null&&L[k]!=null&&Date.now()-L.at<120000)p[k]=L[k];});
+     window.PHLAST=Object.assign({},L,Object.fromEntries(K.filter(k=>s.phone[k]!=null).map(k=>[k,s.phone[k]])),{at:Date.now()});}}
+  const IC={usb:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 7V3h6v4"/><rect x="6" y="7" width="12" height="7" rx="2"/><path d="M12 14v8"/></svg>',
     disk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15h4"/></svg>',
     bat:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/></svg>',
     temp:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0z"/></svg>',
@@ -1062,12 +1010,9 @@ async function hcPost(path){const r=await fetch(path,{method:'POST',headers:{'Co
 function drawHc(s){if(HC.busy)return;HC.running=!!s.running;const g=$('hcGo'),r=$('hcRe');
   if(s.running){g.innerHTML='<span class="i"><svg width="10" height="11" viewBox="0 0 10 11"><rect x="1" y="0" width="3" height="11" rx="1" fill="currentColor"/><rect x="6" y="0" width="3" height="11" rx="1" fill="currentColor"/></svg></span><span class="t">Призупинити</span>';g.className='';g.title='Акуратно зупиняє бекап. Що вже вивантажено — збережено; незавершена частина скопіюється знову після «Продовжити».';r.style.display='';}
   else{g.innerHTML='<span class="i"><svg width="10" height="11" viewBox="0 0 10 11"><path d="M1 0.8v9.4c0 .6.7 1 1.2.6l7-4.7c.4-.3.4-.9 0-1.2l-7-4.7C1.7-.2 1 .2 1 .8z" fill="currentColor"/></svg></span><span class="t">'+(s.done>0&&!s.finished?'Продовжити':'Почати бекап')+'</span>';g.className='go';g.title='Запускає бекап. Продовжить з місця, де зупинився.';r.style.display='none';}
-  g.disabled=false;r.disabled=false;
-  {const f=$('hcFill');window.PBFILL=!!s.fill;f.classList.toggle('on',!!s.fill);f.setAttribute('role','switch');f.setAttribute('aria-checked',s.fill?'true':'false');if(!f.querySelector('.sw'))f.innerHTML='<span class="sw"></span><span>Заповнити телефон</span>';f.style.display=s.running?'':'none';}}
+  g.disabled=false;r.disabled=false;}
+$('tipVidX').onclick=()=>{try{localStorage.setItem('pbTipVid','1');}catch(e){}$('tipVid').style.display='none';};
 $('hcMini').onclick=()=>{try{webkit.messageHandlers.pb.postMessage('mini:on');}catch(e){location.href='/mini';}};
-$('hcFill').onclick=async()=>{const on=$('hcFill').classList.contains('on');
-  if(on&&!confirm('Вимкнути заповнення телефона?'))return;
-  await fetch('/api/fill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:!on})});tick();};
 $('hcGo').onclick=async()=>{const run=HC.running;
   HC.busy=true;$('hcGo').disabled=true;$('hcGo').textContent=run?'Зупиняю…':'Запускаю…';
   const res=await hcPost(run?'/api/stop':'/api/start');HC.busy=false;
@@ -1327,20 +1272,6 @@ class H(BaseHTTPRequestHandler):
             else:
                 self.send_response(404); self.end_headers(); return
             body = json.dumps(res, ensure_ascii=False).encode(); ctype = "application/json"
-        elif self.path.split("?")[0] == "/iphone-cleanup.shortcut":
-            f = globals().get("control") and control.cleanup_shortcut_file()
-            if not f:
-                self.send_response(404); self.end_headers(); return
-            body = open(f, "rb").read()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''%D0%9E%D1%87%D0%B8%D1%81%D1%82%D0%B8%D1%82%D0%B8%20iPhone.shortcut")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers(); self.wfile.write(body); return
-        elif self.path.split("?")[0] == "/api/iphone/cleanup-arm":
-            body, ctype = cleanup_arm(self.path), "text/plain; charset=utf-8"
-        elif self.path.split("?")[0] == "/api/iphone/cleanup.txt":
-            body, ctype = cleanup_txt(self.path), "text/plain; charset=utf-8"
         elif self.path.split("?")[0] == "/mini":
             mp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mini.html")
             if not os.path.exists(mp):
@@ -1414,22 +1345,11 @@ class RO(H):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers(); self.wfile.write(body); return
-        if path == "/api/status" or path == "/preview.jpg" or path.startswith("/assets/") or path in ("/api/iphone/cleanup.txt", "/api/iphone/cleanup-arm", "/iphone-cleanup.shortcut"):
+        if path == "/api/status" or path == "/preview.jpg" or path.startswith("/assets/"):
             return H.do_GET(self)
         self.send_response(403); self.end_headers()
 
     def do_POST(self):
-        # єдине, що можна надіслати з телефона: звіт Команди «Очистити iPhone» (для діагностики, до 4 МБ)
-        if self.path.split("?")[0] == "/api/iphone/cleanup-report":
-            n = int(self.headers.get("Content-Length") or 0)
-            if 0 < n <= 4_000_000:
-                data = self.rfile.read(n)
-                with open(os.path.join(STATE, "cleanup_report.txt"), "wb") as f:
-                    f.write(data)
-                c = globals().get("control")
-                if c:
-                    c.log("iPhone: Команда надіслала звіт — %d рядків." % (data.count(b"\n") + 1))
-                self.send_response(200); self.end_headers(); self.wfile.write(b"ok"); return
         self.send_response(403); self.end_headers()
 
 

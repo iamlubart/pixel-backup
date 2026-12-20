@@ -57,8 +57,8 @@ async function tick(){
     $('pct').textContent=p.toFixed(1).replace('.',',')+'%';$('bar').style.width=p+'%';
     $('eta').textContent=s.running&&s.eta?dur(s.eta):'';
     const up=s.running&&L&&(L.rate||0)>5e4;
-    const r=c.recent||[],ph=s.running&&r.length&&r.filter(x=>/^(\.\/)?@(iphone|android)\//.test(x.key||'')).length>=r.length/2;
-    const who=ph?(/@iphone/.test(r[0].key)?'iPhone':'Android')+' → Google Фото':'Google Фото';
+    const r=c.recent||[],fromPh=s.running&&r.length&&r.filter(x=>/^(\.\/)?@(iphone|android)\//.test(x.key||'')).length>=r.length/2;
+    const who=fromPh?(/@iphone/.test(r[0].key)?'iPhone':'Android')+' → Google Фото':'Google Фото';
     $('upR').textContent=!s.running?'':up?`${who} · ${(L.rate/1e6).toFixed(1).replace('.',',')} МБ/с`:`${who} · чекає`;
     $('cnt').textContent=s.running&&s.eta?'до кінця':'';
   }catch(e){$('pillT').textContent='Немає зв’язку';$('pill').className='pill warn';}

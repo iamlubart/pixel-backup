@@ -84,7 +84,7 @@ COPY_OK = threading.Event()   # копіювати на телефон лише 
 COPY_OK.set()
 UPLOADING = threading.Event()   # іде вивантаження — лише тоді гальмуємо копіювання
 COPY_GATE = float(os.environ.get("COPY_GATE", "0.3"))   # з повільним копіюванням можна починати рано   # з якої частки вивантаження дозволено копіювати наступну
-VIDEO_BATCH_BYTES = int(float(os.environ.get("VIDEO_BATCH_BYTES", "4000000000")))
+VIDEO_BATCH_BYTES = int(float(os.environ.get("VIDEO_BATCH_BYTES", "6000000000")))
 MAX_BATCH_FILES = int(os.environ.get("MAX_BATCH_FILES", "600"))  # Google Фото захлинається від тисяч нових фото за раз
 VIDEO_COPY_RATE = float(os.environ.get("VIDEO_COPY_RATE", "10e6"))   # байт/с для відео: 4 ГБ ≈ 7 хв; без обмеження вивантаження стояло ~4 хв щоразу
 COPY_RATE = float(os.environ.get("COPY_RATE", "4e6"))   # байт/с для фото-частин: рівномірно, без провалів вивантаження   # байт/с — обмеження запису на телефон
@@ -381,10 +381,14 @@ def write_live(B, sent_b, size_sum, rate_b, minute):
     eta = (size_sum - sent_b) / rate_b if rate_b > 1000 and size_sum > sent_b else None
     d = dict(batch=B, t=time.time(), sent=sent_b, size=size_sum, rate=rate_b, minute=minute,
              eta=eta, g_left=UI.get("left"), g_min=UI.get("min"), g_state=UI.get("state"), **MULTI)
-    tmp = os.path.join(STATE, "live.json.tmp")
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, os.path.join(STATE, "live.json"))
+    # тимчасовий файл свій для кожного процесу; збій запису живого стану не має зупиняти бекап
+    tmp = os.path.join(STATE, "live.json.%d.tmp" % os.getpid())
+    try:
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, os.path.join(STATE, "live.json"))
+    except OSError:
+        pass
 
 
 def close_crash_dialog():
@@ -798,7 +802,7 @@ def copier(todo, q):
                 limit = max(1, min(limit, free_bytes() - FILL_RESERVE))
         if first_batch:
             # перша частина після старту — маленька (≤ 500 МБ), щоб Google Фото почав вивантажувати
-            # за 1–2 хв, а не чекав, поки скопіюються 4 ГБ
+            # за 1–2 хв, а не чекав, поки скопіюються 6 ГБ
             limit = min(limit, FIRST_BATCH_BYTES); first_batch = False
         # місце: потрібна частина (або найбільший файл) + 1 ГБ запасу
         while (free_bytes() < (todo[i][2] + FILL_RESERVE if fill_on() else max(limit, todo[i][2]) + 1_000_000_000)

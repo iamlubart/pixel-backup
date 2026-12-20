@@ -47,6 +47,9 @@ header{flex-wrap:wrap}
 .crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:12px;font-weight:600}
 .crumbs a{color:var(--ink2);text-decoration:none;cursor:pointer}.crumbs a:hover{color:var(--ink)}.crumbs span{color:var(--line)}
 .crumbs b{color:var(--ink)}
+.crumbs span{color:var(--ink2)!important;opacity:.6}
+#allDirs{flex:none}
+.dtog2{background:none;border:0;padding:4px 0;color:var(--accent);font:inherit;font-size:13px;cursor:pointer}.dtog2:hover{color:var(--ink)}
 table{width:100%;border-collapse:collapse}
 td,th{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
 th{font-size:12px;color:var(--ink2);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
@@ -200,7 +203,7 @@ td.act button.rm:hover{color:var(--bad)!important}td.act button.rm.back:hover{co
 </div>
 
 <div class="card" id="dirCard">
-  <div class="row fhead"><div class="label" style="margin:0">Папки</div><div class="crumbs" id="crumbs" translate="no"></div>
+  <div class="row fhead"><div class="label" style="margin:0">Папки</div><button id="allDirs" data-p="" style="display:none" title="Повернутися до списку всіх папок">← Усі папки</button><div class="crumbs" id="crumbs" translate="no"></div>
   <button id="phFirst" title="Фото з усіх папок підуть у Google Фото раніше за відео. Бекап не перезапускається: зміна діє з наступної частини.">Спершу фото</button></div>
   <table><thead><tr><th>Папка</th><th class="hide-s" style="width:22%">Вивантажено</th><th style="text-align:right">Файлів</th><th class="hide-s" style="text-align:right">Обсяг</th><th></th></tr></thead>
   <tbody id="dirs"></tbody></table>
@@ -242,25 +245,41 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const N=n=>Number(n).toLocaleString('uk-UA');
 const B=b=>b>=1e12?(b/1e12).toFixed(2)+' ТБ':b>=1e9?(b/1e9).toFixed(1)+' ГБ':b>=1e6?(b/1e6).toFixed(0)+' МБ':(b?Math.max(1,Math.round(b/1e3)):0)+' КБ';
 const ST={todo:'не вивантажено',work:'на телефоні',done:'вивантажено',unsure:'вивантажено (дублікат)',skip:'пропущено'};
-let cur=null,which='todo',off=0,prio=[],PHF=false;
+let cur=null,which='todo',off=0,prio=[],PHF=false,SHOWDONE=false;
+// додані папки: показуємо назву папки (повний шлях — у підказці); повністю вивантажені ховаємо
+let SRCLEFT={};
+function renderSrc(){const L=window.LASTSRC||[];
+  const fin=x=>{const v=SRCLEFT[x.path.replace(/\/+$/,'')];return v&&v[0]<=0&&v[1]>0;};
+  const vis=L.filter(x=>!fin(x)),nd=L.length-vis.length;
+  $('src').innerHTML=(vis.map(x=>{const parts=x.path.replace(/\/+$/,'').split('/'),nm=parts.pop()||x.path,par=parts.slice(-2).join('/');
+    return `<li><code translate="no" title="${esc(x.path)}"><b style="font-weight:600">${esc(nm)}</b>${par?`<small class="muted" style="margin-left:6px">${esc(par)}</small>`:''}</code>${x.ok?'':'<span class="bad">недоступна</span>'}<button title="Прибирає папку зі списку бекапу. Самі файли на диску не видаляються." onclick='spost("/api/remove",{path:${JSON.stringify(x.path)}})'>прибрати</button></li>`}).join('')
+    ||(L.length?'':'<li class="muted">Папок ще немає</li>'))+(nd?`<li class="muted" style="background:none;padding-left:0">Вивантажені папки прибрано зі списку: ${nd}</li>`:'');}
 async function api(p,body){const r=await fetch(p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});return r.json();}
 function pct(d,a){return a?Math.floor(d/a*1000)/10:100}
 async function load(path){
   const q=path?'?path='+encodeURIComponent(path):'';const t=await api('/api/files/tree'+q);
+  SRCLEFT=t.src_left||{};renderSrc();
   cur=t.path;prio=(t.priority||[]).filter(p=>p!=='@photos');PHF=(t.priority||[]).includes('@photos');
   $('phFirst').className=PHF?'on':'';const T=t.total||t.stat;
   $('sDone').textContent=pct(T.done_bytes,T.bytes)+'%';$('sDoneS').textContent=`${N(T.done)} файлів · ${B(T.done_bytes)}`;
   $('sTodo').textContent=N(T.files-T.done-T.skip);{const k=t.left_kinds;$('sTodoS').textContent=k?(k.photo?`${N(k.photo)} фото · `:'усі фото вивантажено · ')+`${N(k.video+(k.live||0))} відео · ${B(T.bytes-T.done_bytes)}`:`файлів · ${B(T.bytes-T.done_bytes)}`;}
   $('sAll').textContent=N(T.files);$('sAllS').textContent=`файлів · ${B(T.bytes)}`;
-  $('crumbs').innerHTML=(t.crumbs||[]).map((c,i,a)=>i==a.length-1?`<b>${esc(c.name)}</b>`:`<a data-p="${esc(c.path)}">${esc(c.name)}</a><span>/</span>`).join('');
+  {const cr=(t.crumbs||[]).map(c=>c.path==='/'?{name:'Усі папки',path:''}:c),top=cr.length<=1;
+   $('crumbs').innerHTML=top?'':cr.slice(1).map((c,i,a)=>i==a.length-1?`<b>${esc(c.name)}</b>`:`<a data-p="${esc(c.path)}">${esc(c.name)}</a><span>›</span>`).join('');
+   $('allDirs').style.display=top?'none':'';}
   const row=(name,p,s,isDir,off)=>{const left=s.files-s.done-s.skip,on=prio.includes(p),pc=pct(s.done_bytes,s.bytes);
     return `<tr class="${isDir?'d':''}"><td class="n" ${isDir?`data-p="${esc(p)}"`:''} title="${esc(p||'')}"><span class="ic">${isDir?'▸':'·'}</span><span translate="no">${esc(name)}</span></td>
     <td class="hide-s"><div class="bar ${pc<100?'part':''}"><i style="width:${Math.max(pc,left?1:0)}%"></i></div></td>
     <td class="num"><b>${N(s.done)}</b> з ${N(s.files)}</td><td class="num hide-s">${B(s.bytes)}</td>
     <td class="act">${off&&left?`<span class="tag off" title="Диск з цією папкою зараз не підключено до комп’ютера. Її файли чекають: підключіть диск — бекап візьме їх сам.">диск не підключено</span>`:isDir&&left?`<button class="${on?'on':''}" data-prio="${esc(p)}" title="${on?'Прибрати з першочергових':'Вивантажити цю папку раніше за інші'}">${on?'✓ Першою':'Першою'}</button><button class="rm" data-skip="${esc(p)}" title="Прибрати папку з бекапу. Файли на диску не видаляються.">✕</button>`:isDir&&s.skip?`<span class="tag">прибрано</span><button class="rm back" data-unskip="${esc(p)}" title="Повернути папку в бекап (після перезапуску бекапу).">↺</button>`:isDir?'<span class="tag done">готово</span>':''}</td></tr>`;};
   const gone=d=>d.skip>0&&d.done==0&&d.files-d.skip==0;
-  $('dirs').innerHTML=t.dirs.filter(d=>!gone(d)).map(d=>row(d.name,d.path,d,true,d.offline)).join('')+(t.loose?row('файли прямо в цій папці',null,t.loose,false):'')||'<tr><td class="muted">Папок немає</td></tr>';
-  const hid=prio.filter(p=>!t.dirs.some(d=>d.path===p));
+  // повністю вивантажені папки ховаємо зі списку (вони й далі враховуються — нічого не забувається), показ — кнопкою
+  const fin=d=>d.done>0&&d.files-d.done-d.skip<=0&&!d.offline;
+  const all=t.dirs.filter(d=>!gone(d)),nDone=all.filter(fin).length,vis=SHOWDONE?all:all.filter(d=>!fin(d));
+  $('dirs').innerHTML=(vis.map(d=>row(d.name,d.path,d,true,d.offline)).join('')+(t.loose?row('файли прямо в цій папці',null,t.loose,false):'')||
+    `<tr><td class="muted" colspan="5">${nDone?'Усі папки тут уже вивантажено.':'Папок немає'}</td></tr>`)+
+    (nDone?`<tr><td colspan="5" style="padding-top:10px"><button id="doneTog" class="dtog2">${SHOWDONE?'▾ Сховати вивантажені папки':`▸ Показати вивантажені папки (${N(nDone)})`}</button></td></tr>`:'');
+  const PL=t.prio_left||{},hid=prio.filter(p=>!t.dirs.some(d=>d.path===p)&&(PL[p]==null||PL[p]>0));
   $('prio').innerHTML=hid.length?'<span class="muted" style="background:none;padding-left:0">Першочергові:</span>'+hid.map(p=>`<span title="${esc(p)}"><i translate="no" style="font-style:normal">${esc(p.split('/').slice(-2).join('/'))}</i><button title="Прибрати цю папку з пріоритету. Файли не видаляються." data-prio="${esc(p)}">✕</button></span>`).join(''):'';
 
   off=0;files();
@@ -289,7 +308,8 @@ document.addEventListener('click',async e=>{
     sk.disabled=true;try{await api('/api/files/skip',{path,on});}finally{load(cur);}return;}
   const p=e.target.closest('[data-prio]');if(p){if(PBUSY)return;PBUSY=true;const path=p.dataset.prio;p.disabled=true;
     try{await api('/api/files/priority',{path,on:!prio.includes(path)});}finally{PBUSY=false;}load(cur);return;}
-  const d=e.target.closest('[data-p]');if(d){load(d.dataset.p);return;}
+  if(e.target.closest('#doneTog')){SHOWDONE=!SHOWDONE;load(cur);return;}
+  const d=e.target.closest('[data-p]');if(d){load(d.dataset.p||null);return;}
   const tb=e.target.closest('#tabs button');if(tb){which=tb.dataset.w;[...$('tabs').children].forEach(b=>b.classList.toggle('sel',b==tb));off=0;files();}
 });
 $('pPrev').onclick=()=>{off=Math.max(0,off-PG);files();};
@@ -371,7 +391,7 @@ async function stick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup')
     $('iphMonths').innerHTML=(I.months||[]).map(m=>{const [y,mm]=m.month.split('-');const n2=MN[+mm-1]?MN[+mm-1]+' '+y:m.month;
       return `<label><input type="checkbox" data-m="${m.month}" ${m.off_month?'':'checked'}><span><b>${n2}</b> · ${m.n} файлів · ${(m.bytes/1e9).toFixed(1)} ГБ</span></label>`}).join('')||'<span class="muted">З’явиться після першої перевірки.</span>';}
    window.PHK=K;}
-  $('src').innerHTML=s.sources.length?s.sources.map(x=>`<li><code translate="no" title="${esc(x.path)}">${esc(x.path)}</code>${x.ok?'':'<span class="bad">недоступна</span>'}<button title="Прибирає папку зі списку бекапу. Самі файли на диску не видаляються." onclick='spost("/api/remove",{path:${JSON.stringify(x.path)}})'>прибрати</button></li>`).join(''):'<li class="muted">Папок ще немає</li>';
+  window.LASTSRC=s.sources;renderSrc();
   const sc=s.scan;$('scanBtn').disabled=sc.busy||!s.sources.length||s.running;
   $('scanMsg').textContent=sc.busy?`Сканую… ${sc.files} файлів`:sc.at?`${sc.msg} Фото ${sc.photos}, відео ${sc.videos}, ${gb(sc.bytes)}.`:(s.work?'Список файлів готовий.':sc.msg||'');
 }

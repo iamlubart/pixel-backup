@@ -34,11 +34,6 @@ h1{font-size:34px;font-weight:700;letter-spacing:.01em}
 .row .v{color:var(--ink2);text-align:right;font-variant-numeric:tabular-nums}
 .row .mini{flex:0 0 72px;height:4px;border-radius:2px;background:var(--track);overflow:hidden}
 .row .mini b{display:block;height:100%;background:var(--accent)}
-.clbtn{display:block;text-align:center;background:var(--accent);color:#fff;font-weight:600;font-size:17px;padding:15px;border-radius:14px;text-decoration:none}
-.clbtn:active{opacity:.7}
-.clsub{display:block;text-align:center;color:var(--ink2);font-size:13px;margin-top:8px;font-variant-numeric:tabular-nums}
-.cl2{background:var(--card);color:var(--accent);margin-top:14px}
-.cladd{color:var(--accent);text-decoration:none}
 .pill.on i{animation:pulse 1.6s ease-in-out infinite}
 @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
 .bar b,.row .mini b{position:relative;overflow:hidden}
@@ -54,8 +49,10 @@ h1{font-size:34px;font-weight:700;letter-spacing:.01em}
 @keyframes halo{from{transform:scale(1);opacity:.35}to{transform:scale(3.2);opacity:0}}
 .ticker{font-variant-numeric:tabular-nums}
 .foot{text-align:center;color:var(--ink2);font-size:13px}
-</style></head><body><div class="wrap">
-<header><h1>Бекап</h1><span class="pill" id="pill"><i></i><span id="pillT">…</span></span></header>
+</style><script>let ACT=null,RUN=false;
+function tickRt(){if(!ACT)return;let t=Math.floor(ACT.sec+(RUN?Math.min(Math.max(0,Date.now()/1000-ACT.last),600):0));const d=Math.floor(t/86400),h=Math.floor(t%86400/3600),m=Math.floor(t%3600/60),p=n=>String(n).padStart(2,'0');const e=document.getElementById('rt');if(e)e.textContent=d?` · ${d} д ${h} год`:` · ${p(h)}:${p(m)}`;}
+setInterval(tickRt,1000);</script></head><body><div class="wrap">
+<header><h1>Бекап</h1><span class="pill" id="pill"><i></i><span id="pillT">…</span><span id="rt" style="opacity:.75;font-weight:500"></span></span></header>
 <div class="hero">
   <div class="pct" id="pct">—</div>
   <div class="sub" id="sub"></div>
@@ -72,13 +69,6 @@ h1{font-size:34px;font-weight:700;letter-spacing:.01em}
   <div class="row"><span>Частина</span><span class="mini"><b id="partB" style="width:0"></b></span><span class="v" id="partV">—</span></div>
   <div class="row"><span>До кінця бекапу</span><span class="v" id="eta">—</span></div>
   <div class="row" id="phRow" style="display:none"><span id="phK">iPhone</span><span class="v" id="phV">—</span></div>
-</div>
-<div id="clBox" style="display:none;margin-bottom:28px">
-  <a class="clbtn" id="clBtn" href="shortcuts://run-shortcut?name=%D0%9E%D1%87%D0%B8%D1%81%D1%82%D0%B8%D1%82%D0%B8%20iPhone" data-keep="0">Очистити iPhone</a>
-  <div class="clsub" id="clSub"></div>
-  <a class="clbtn cl2" id="clBtn7" href="shortcuts://run-shortcut?name=%D0%9E%D1%87%D0%B8%D1%81%D1%82%D0%B8%D1%82%D0%B8%20iPhone" data-keep="7">Очистити, крім останніх 7 днів</a>
-  <div class="clsub" id="clSub7"></div>
-  <a class="clsub cladd" href="/iphone-cleanup.shortcut">Ще немає Команди «Очистити iPhone»? Додати</a>
 </div>
 <div class="gl">Телефон</div>
 <div class="list">
@@ -136,6 +126,7 @@ async function tick(){
     else if(s.running&&ph.connected===false){pill='Немає телефона';cls='warn';}
     else if(s.running){pill='Працює';cls='on';}
     $('pill').className='pill '+cls;$('pillT').textContent=pill;
+    if(s.active&&s.active.last){ACT=s.active;RUN=!!s.running&&!s.finished;tickRt();}
     if(L&&s.running){
       $('nowT').textContent='Вивантажує';
       $('nowV').textContent=up?(L.rate/1e6).toFixed(1).replace('.',',')+' МБ/с':'чекає';
@@ -145,12 +136,6 @@ async function tick(){
     {const p=s.phone_sync;$('phRow').style.display=p?'':'none';
      if(p){const r=((s.current||{}).recent)||[],now=s.running&&r.length&&r.filter(x=>/^(\.\/)?@(iphone|android)\//.test(x.key||'')).length>=r.length/2;
        $('phK').textContent='З '+p.name;$('phV').textContent=now?`вивантажується зараз · ще ${nf(p.waiting)}`:p.waiting?`у черзі ${nf(p.waiting)} файлів`:p.copy;}}
-    if(!window.clArm){window.clArm=1;document.querySelectorAll('[data-keep]').forEach(a=>a.onclick=async e=>{e.preventDefault();
-      try{await fetch('/api/iphone/cleanup-arm?keep='+a.dataset.keep,{cache:'no-store'});}catch(_){}location.href=a.getAttribute('href');});}
-    {const k=s.cleanup;$('clBox').style.display=k&&k.count?'':'none';
-     if(k&&k.count){$('clSub').textContent=`Усе, що вже в Google Фото: ${nf(k.count)} · ${gb(k.bytes)}`;
-       $('clBtn7').style.display=$('clSub7').style.display=k.count7?'':'none';
-       $('clSub7').textContent=`Видалить ${nf(k.count7)} · ${gb(k.bytes7)}, зняте за 7 днів (${nf(k.count-k.count7)}) лишиться`;}}
     {const c=s.current||{},b=L&&L.parts?L.size:c.bytes,f=L&&L.parts?L.files:c.files;
      $('onph').textContent=s.running&&b?`${gb(b)} · ${nf(f)} файлів`:'—';}
     $('bat').textContent=ph.battery!=null?ph.battery+' %'+(ph.charging?' · заряджається':''):'—';

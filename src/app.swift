@@ -195,6 +195,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if let u = a.request.url, u.host != "127.0.0.1", u.host != "localhost", u.scheme?.hasPrefix("http") == true {
             NSWorkspace.shared.open(u); h(.cancel); return
         }
+        // у міні-вікні — лише сторінка /mini: якщо сервер саме перезапускався, WebKit міг перезавантажити
+        // попередню сторінку («Прогрес») у маленьке вікно
+        if mini, a.targetFrame?.isMainFrame != false, let u = a.request.url, u.path != "/mini" {
+            h(.cancel)
+            DispatchQueue.main.async { self.web.load(URLRequest(url: URL(string: BASE + "/mini")!)) }
+            return
+        }
         h(.allow)
     }
 
@@ -214,7 +221,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     // Сервер ще не піднявся — пробуємо ще раз.
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { w.reload() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if self.mini { w.load(URLRequest(url: URL(string: BASE + "/mini")!)) } else { w.reload() }
+        }
     }
 
     // Закрили вікно — програма й бекап працюють далі; значок у Dock відкриває знову.

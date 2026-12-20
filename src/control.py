@@ -260,7 +260,7 @@ def scan_sources():
 
 
 # ---------- бекап ----------
-ENGINE = {"want": False, "proc": None, "thermal": None, "thread": None, "since": None}
+ENGINE = {"want": False, "proc": None, "thermal": None, "thread": None, "since": None, "gen": 0}
 
 
 def engine_pids():
@@ -319,17 +319,19 @@ def _wait_alive(proc):
                     return proc.wait()
 
 
-def _supervisor():
-    """Тримає бекап увімкненим: якщо run.py завершився — перезапускає через 60 с. Mac не засинає."""
+def _supervisor(gen=0):
+    """Тримає бекап увімкненим: якщо run.py завершився — перезапускає через 60 с. Mac не засинає.
+    gen — номер запуску: після «Перезапустити» старий наглядач бачить новий номер і виходить, а не запускає другу копію."""
+    mine = lambda: ENGINE["want"] and ENGINE["gen"] == gen
     # бекап, запущений попереднім сервером, підхоплюємо: чекаємо, поки він сам завершиться
     while ENGINE["want"] and engine_pids():
         time.sleep(5)
-    while ENGINE["want"]:
+    while mine():
         ENGINE["proc"] = subprocess.Popen(plat.engine_cmd(sys.executable, os.path.join(HERE, "run.py")),
                                           cwd=STATE, env=_env(), stdout=subprocess.DEVNULL,
                                           stderr=open(os.path.join(STATE, "engine_err.txt"), "a"), **plat.engine_popen_kw())
         code = _wait_alive(ENGINE["proc"])
-        if not ENGINE["want"]:
+        if not mine():
             break
         try:
             tail = open(LOG, encoding="utf-8").read()[-400:]
@@ -341,10 +343,11 @@ def _supervisor():
             break
         log(f"run.py завершився (код {code}), перезапуск через 60 с...")
         for _ in range(60):
-            if not ENGINE["want"]:
+            if not mine():
                 break
             time.sleep(1)
-    _stop_thermal()
+    if ENGINE["gen"] == gen:
+        _stop_thermal()
 
 
 def _start_thermal():
@@ -369,9 +372,9 @@ def start():
         return "Телефон не підключено або не дозволено налагодження USB."
     if is_running():
         return "Бекап уже працює."
-    ENGINE.update(want=True, since=time.time())
+    ENGINE.update(want=True, since=time.time(), gen=ENGINE["gen"] + 1)
     _start_thermal()
-    ENGINE["thread"] = threading.Thread(target=_supervisor, daemon=True)
+    ENGINE["thread"] = threading.Thread(target=_supervisor, args=(ENGINE["gen"],), daemon=True)
     ENGINE["thread"].start()
     return None
 
@@ -640,139 +643,6 @@ def lan_url():
         return None
 
 
-_CL = {}
-
-
-def iphone_cleanup(c=None):
-    import iphone
-    m = []
-    for n in ("done.txt", "uncertain.txt", "work.tsv", "iphone_index.json"):
-        try:
-            m.append(os.path.getmtime(os.path.join(STATE, n)))
-        except OSError:
-            m.append(0)
-    if _CL.get("m") != m:
-        _CL.update(m=m, r=_iphone_cleanup())
-    return _CL["r"]
-
-
-def _iphone_cleanup(c=None):
-    """Що можна видалити з iPhone: фото й відео, які програма забрала з телефона (DCIM) і які вже точно
-    в Google Фото (done.txt, не в uncertain.txt). Ключ для Команди на iPhone: «K:ІМ'Я#РРРРММДДггххсс».
-    Live Photo — один запис (фото); його відео видаляється разом з ним. Фото з iCloud (не з DCIM) сюди не потрапляють."""
-    import iphone
-    def rd(n):
-        try:
-            return {l.rstrip("\n") for l in open(os.path.join(STATE, n), encoding="utf-8")}
-        except OSError:
-            return set()
-    done, unc = rd("done.txt"), rd("uncertain.txt")
-    ok_twin = set()          # (назва, розмір) файлів з інших папок, які вже вивантажено — для статусу «уже є в бекапі»
-    try:
-        with open(WORK, encoding="utf-8") as f:
-            for l in f:
-                r = l.rstrip("\n").split("\t")
-                if len(r) >= 3 and r[0] in done and r[0] not in unc and r[2].isdigit():
-                    ok_twin.add((os.path.basename(r[1]).lower(), int(r[2])))
-    except OSError:
-        pass
-    orig = {}                # (папка, назва на iPhone) → оригінальна назва файлу (так її бачать «Команди»)
-    try:
-        import sqlite3
-        con = sqlite3.connect("file:" + os.path.join(STATE, "iphone_photos_db", "Photos.sqlite") + "?mode=ro", uri=True)
-        for dd, fn, of in con.execute("select a.ZDIRECTORY, a.ZFILENAME, b.ZORIGINALFILENAME from ZASSET a "
-                                      "join ZADDITIONALASSETATTRIBUTES b on b.ZASSET = a.Z_PK where a.ZDIRECTORY like 'DCIM/%'"):
-            if fn and of:
-                orig[(dd.split("/")[-1].upper(), fn.upper())] = of
-    except Exception:
-        pass
-    groups = {}              # (папка, назва без розширення) → записи (фото + відео Live Photo)
-    for e in iphone.load_index(STATE):
-        groups.setdefault((e["dir"], os.path.splitext(e["name"])[0].upper()), []).append(e)
-    keys, size, n = [], 0, 0
-    for (d, stem), es in groups.items():
-        safe = True
-        for e in es:
-            k = f"./@iphone/{e['dir']}/{e['name']}"
-            if e["status"] == "copied":
-                safe = safe and k in done and k not in unc
-            elif e["status"] == "dup":
-                safe = safe and (e["name"].lower(), e["size"]) in ok_twin
-            elif e["status"] == "live":
-                pass         # відео Live Photo: користувач вирішив його не бекапити; видаляється разом з фото
-            else:
-                safe = False  # нове / вимкнений місяць — ще не в Google Фото
-        main = [e for e in es if e["status"] != "live"]
-        if not safe or not main or not main[0].get("mtime"):
-            continue
-        dt = time.strftime('%Y%m%d%H%M%S', time.localtime(int(main[0]['mtime'])))
-        # формат рядка: K:НАЗВА#ДАТА — Команда шукає рядок цілком (^…$); без «K:» нічого не збігається
-        names = {stem, main[0]["name"].upper()}          # «Команди» можуть дати назву з розширенням або без
-        o = orig.get((d.upper(), main[0]["name"].upper()))
-        if o:                                            # …а для імпортованих фото — оригінальну назву (DSC_0148)
-            names |= {o.upper(), os.path.splitext(o)[0].upper()}
-        keys.append((int(main[0]["mtime"]), sum(e["size"] for e in es)) + tuple(f"K:{x}#{dt}#" for x in sorted(names)))
-    return {"items": sorted(keys)}
-
-
-CLEAN_WIN = 400   # стільки фото з бібліотеки iPhone Команда перебирає за один запуск (більше — iOS її зупиняє)
-
-
-def _library_dates():
-    """Дати зйомки всіх фото й відео в бібліотеці iPhone (з копії бази «Фото», яку програма бере при синхронізації)."""
-    import sqlite3
-    try:
-        con = sqlite3.connect("file:" + os.path.join(STATE, "iphone_photos_db", "Photos.sqlite") + "?mode=ro", uri=True)
-        return sorted(r[0] + 978307200 for r in con.execute("select ZDATECREATED from ZASSET where ZTRASHEDSTATE=0 and ZDATECREATED is not null"))
-    except Exception:
-        return []
-
-
-def cleanup_windows(keep_days=0):
-    """Порції за датою: [(від, до, [елементи])], у кожній — не більше CLEAN_WIN фото бібліотеки."""
-    import bisect
-    cut = time.time() - keep_days * 86400 if keep_days else None
-    its = [i for i in iphone_cleanup()["items"] if cut is None or i[0] < cut]
-    lib = _library_dates()
-    wins, cur = [], []
-    for it in its:
-        if cur and lib:
-            n = bisect.bisect_right(lib, it[0] + 1) - bisect.bisect_left(lib, cur[0][0] - 1)
-            if n > CLEAN_WIN:
-                wins.append(cur); cur = []
-        cur.append(it)
-    if cur:
-        wins.append(cur)
-    return [(w[0][0] - 1, w[-1][0] + 1, w) for w in wins]
-
-
-def cleanup_pick(keep_days=0):
-    """(кількість, байти, рядки) того, що можна видалити; keep_days — лишити зняте за останні N днів."""
-    cut = time.time() - keep_days * 86400 if keep_days else None
-    its = [i for i in iphone_cleanup()["items"] if cut is None or i[0] < cut]
-    return len(its), sum(i[1] for i in its), [k for i in its for k in i[2:]]
-
-
-def cleanup_shortcut_file():
-    """Підписаний файл Команди «Почистити iPhone після бекапу» під адресу цього Mac у домашній мережі."""
-    u = lan_url()
-    if not u:
-        return None
-    dest = os.path.join(STATE, "Очистити iPhone.shortcut")
-    tag = dest + ".url"
-    try:
-        if os.path.exists(dest) and open(tag, encoding="utf-8").read() == u:
-            return dest
-    except OSError:
-        pass
-    import cleanup_shortcut
-    if not cleanup_shortcut.build(u + "/api/iphone/cleanup.txt", dest):
-        return None
-    with open(tag, "w", encoding="utf-8") as f:
-        f.write(u)
-    return dest
-
-
 def _android_state(c):
     import android
     ac = c.get("android") or {}
@@ -848,18 +718,6 @@ def handle_post(path, data):
         err = start(); return 200, {"ok": not err, "msg": err or "Бекап запущено."}
     if path == "/api/stop":
         stop(); return 200, {"ok": True, "msg": "Бекап зупинено."}
-    if path == "/api/fill":
-        f = os.path.join(STATE, "fill_phone")
-        if data.get("on", True):
-            open(f, "w").write(str(int(time.time())))
-            log("Режим «Заповнити телефон» увімкнено: частини йдуть на телефон без очікування, поки є місце.")
-        else:
-            try:
-                os.remove(f)
-            except OSError:
-                pass
-            log("Режим «Заповнити телефон» вимкнено.")
-        return 200, {"ok": True, "on": os.path.exists(f)}
     if path == "/api/files/export":
         import files
         try:

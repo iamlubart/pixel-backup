@@ -92,6 +92,7 @@
     'html.pb-setup .wrap>header,html.pb-setup .wrap>footer,html.pb-setup .wrap>.thcard{grid-column:1/-1}' +
     'html.pb-setup #phCard{grid-column:1!important;grid-row:3/5;margin-bottom:14px}' +
     'html.pb-setup #fillCard{grid-column:2;grid-row:4;margin-bottom:12px}' +
+    'html.pb-setup #faqCard{grid-column:2;grid-row:4;margin-bottom:14px;min-height:0;overflow:auto}' +
     'html.pb-setup #lanCard{grid-column:2;grid-row:3;margin-bottom:14px;display:flex;flex-direction:column}' +
     'html.pb-setup #lanUrl>div{flex-direction:column;align-items:flex-start!important;margin-top:12px!important}' +
     'html.pb-setup #lanUrl>div>div{width:220px!important;height:220px!important}' +
@@ -110,10 +111,13 @@
     'html.pb-files #dirCard thead th{position:sticky;top:-20px;background:var(--card);z-index:1}';
   document.head.appendChild(css);
   // великі розміри (rem, em, vw, clamp) зводимо до тієї самої шкали за фактичним розміром
-  function retypeLive() {
-    var all = document.body ? document.body.getElementsByTagName('*') : [];
+  function retypeLive(root) {
+    root = root || document.body;
+    if (!root) return;
+    var all = [root].concat([].slice.call(root.getElementsByTagName('*')));
     for (var i = 0; i < all.length; i++) {
       var e = all[i];
+      if (!e.dataset) continue;
       if (e.dataset.pbt) continue;
       var f = parseFloat(getComputedStyle(e).fontSize);
       if (f < 14.5) continue;
@@ -122,8 +126,14 @@
       if (t < f) e.style.setProperty('font-size', t + 'px', 'important');
     }
   }
-  var rtq = 0;
-  function retypeSoon() { if (rtq) return; rtq = setTimeout(function () { rtq = 0; retypeLive(); }, 50); }
+  // нові елементи (сторінка перемальовує блоки кожні 5 с) зменшуємо одразу, ще до показу —
+  // раніше це робилось через 50 мс, і блок на мить ставав вищим і «стрибав»
+  function retypeSoon(ms) {
+    for (var i = 0; i < ms.length; i++) {
+      var n = ms[i].addedNodes;
+      for (var j = 0; j < n.length; j++) if (n[j].nodeType === 1) retypeLive(n[j]);
+    }
+  }
   function run() {
     fixSheets(); scale(); retypeLive();
     if (!run.mo && document.body) { run.mo = new MutationObserver(retypeSoon); run.mo.observe(document.body, { childList: true, subtree: true }); }
