@@ -4,7 +4,7 @@
 Файли в обраних папках лише читаються — програма їх не змінює і не видаляє.
 Видаляються тільки тимчасові копії на телефоні, після того як Google Фото їх вивантажило.
 """
-import json, os, shutil, signal, subprocess, sys, threading, time
+import json, os, re, shutil, signal, subprocess, sys, threading, time
 import plat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,28 +23,59 @@ MEDIA_EXT = PHOTO_EXT | VIDEO_EXT
 
 
 def log(msg):
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    try:                               # повний диск не має валити сервер через рядок журналу
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
+def rd(p):
+    """Файл стану на читання: пошкоджений рядок не має валити сторінку чи сканування."""
+    return open(p, encoding="utf-8", errors="replace")
+
+
+def versioned(key, size):
+    """Ключ нової версії файлу, який змінився після вивантаження (та сама назва, інший вміст)."""
+    b, e = os.path.splitext(key)
+    return f"{b}~{size}{e}"
 
 
 # ---------- налаштування ----------
 IPH_LOOP = []
 LANGS = ("uk", "en", "pl", "de", "es", "fr", "pt", "it")
 
+CFG_LOCK = threading.RLock()
+
+
 def load_cfg():
-    try:
-        c = json.load(open(CFG, encoding="utf-8"))
-    except Exception:
+    c = {}
+    for p in (CFG, CFG + ".bak"):      # .bak — остання справна копія: зіпсований файл не стирає список папок
+        try:
+            with open(p, encoding="utf-8") as f:
+                c = json.load(f)
+            if isinstance(c, dict):
+                break
+        except FileNotFoundError:
+            if p == CFG:               # нова програма (або налаштування скинули) — копію не чіпаємо
+                break
+        except Exception:
+            pass
         c = {}
+    if not isinstance(c.get("sources"), list):
+        c["sources"] = []
     c.setdefault("sources", [])
     c.setdefault("adb", "")
     return c
 
 
 def save_cfg(c):
-    tmp = CFG + ".tmp"
-    json.dump(c, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    os.replace(tmp, CFG)
+    with CFG_LOCK:
+        for p in (CFG, CFG + ".bak"):
+            with open(p + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(c, f, ensure_ascii=False, indent=2)
+                f.flush(); os.fsync(f.fileno())
+            os.replace(p + ".tmp", p)
 
 
 # ---------- ADB ----------
@@ -96,7 +127,8 @@ def phone_state():
         out = plat.run([adb, "devices", "-l"], capture_output=True, text=True, timeout=15).stdout
     except Exception:
         return {"adb": adb, "state": "error"}
-    lines = [l for l in out.splitlines()[1:] if l.strip()]
+    src = set((load_cfg().get("android") or {}).get("serials") or [])
+    lines = [l for l in out.splitlines()[1:] if l.strip() and l.split()[0] not in src]   # без телефонів-джерел
     import wifiadb
     serial, link = wifiadb.pick(adb, STATE, manage=False)
     w = {"wifi": wifiadb.enabled(STATE), "wifi_ip": wifiadb.info(STATE).get("ip"), "link": link}
@@ -119,7 +151,8 @@ def phone_state():
         d["model"] = sh("getprop ro.product.model")
         d["android"] = sh("getprop ro.build.version.release")
         d["photos"] = "com.google.android.apps.photos" in sh("pm list packages com.google.android.apps.photos")
-        d["pixel1"] = d["model"] in ("Pixel", "Pixel XL")
+        import preflight
+        d["tier"] = preflight.tier(d["model"])
     return d
 
 
@@ -163,7 +196,7 @@ def page(html):
     if lang not in LANGS:
         lang = ""
     tag = '<script>window.PB_LANG="%s"</script><script src="/assets/i18n.js"></script>' % lang
-    th = load_cfg().get("theme", "apple")   # apple — новий вигляд, minimal — мінімалізм, classic — попередній
+    th = load_cfg().get("theme", "classic")   # classic — основний вигляд; apple і minimal лишились від старих версій
     if th in ("apple", "minimal"):
         tag += '<link rel="stylesheet" href="/assets/theme-apple.css">'
     if th == "minimal":
@@ -179,20 +212,34 @@ SCAN = {"busy": False, "files": 0, "bytes": 0, "photos": 0, "videos": 0, "msg": 
 SYS_DIRS = {"System Volume Information", "Thumbs", "lost+found"}   # плюс усе, що починається з . @ # $ (@eaDir, #recycle, $RECYCLE.BIN)
 
 
+SCAN_LOCK = threading.Lock()
+
+
 def scan_sources():
     """Складає work.tsv: ключ, повний шлях, розмір, походження. Файли лише читаються."""
-    if SCAN["busy"]:
-        return
+    with SCAN_LOCK:                    # два швидкі натискання — одне сканування
+        if SCAN["busy"]:
+            return
+        SCAN["busy"] = True
     c = load_cfg()
     def read_rows(p):
         out = []
         if os.path.exists(p):
-            for l in open(p, encoding="utf-8"):
+            for l in rd(p):
                 r = l.rstrip("\n").split("\t")
                 if len(r) >= 4 and r[2].isdigit():
                     out.append(r)
         return out
     def job():
+        try:
+            work()
+        except Exception as e:
+            SCAN["msg"] = f"Помилка сканування: {e}"
+        finally:
+            SCAN["busy"] = False
+
+    def work():
+        import dates, files
         SCAN.update(busy=True, files=0, bytes=0, photos=0, videos=0, msg="Сканую папки…")
         # Наявний список не губимо: старі рядки лишаються з тими самими ключами (по них ведеться облік
         # вивантаженого), а файли з extra.tsv/takeout.tsv run.py і так додає — їх не дублюємо.
@@ -200,19 +247,26 @@ def scan_sources():
         other = {r[1] for n in ("extra.tsv", "takeout.tsv") for r in read_rows(os.path.join(STATE, n))}
         import unicodedata
         nfc = lambda x: unicodedata.normalize("NFC", x)   # «ї» у назвах буває записана двома способами
-        known = {nfc(r[1]) for r in old} | {nfc(x) for x in other}
+        rows = [r[:4] for r in old]
+        at = {nfc(r[1]): r for r in rows}          # шлях -> останній рядок цього файлу
+        known = {nfc(x) for x in other}
+        keys = {r[0] for r in rows}
+        sent = files._read_keys(os.path.join(STATE, "done.txt"), col0=False) | files._in_work(STATE)
+        off, closed, odd, renewed = [], [], 0, 0
+        def denied(e):
+            if len(closed) < 1000:
+                closed.append(getattr(e, "filename", "") or "")
         # файли, які раніше свідомо пропустили (дублікати, відеочастини Live Photo) — не повертати в чергу
-        skipped = {nfc(r.split("\t", 1)[0]) for r in (open(os.path.join(STATE, "skipped.tsv"), encoding="utf-8")
+        skipped = {nfc(r.split("\t", 1)[0]) for r in (rd(os.path.join(STATE, "skipped.tsv"))
                                                   if os.path.exists(os.path.join(STATE, "skipped.tsv")) else [])}
         skip_live = (c.get("iphone") or {}).get("skip_live", True)
-        rows = ["\t".join(r[:4]) for r in old]
-        try:
+        if True:
             for s in c["sources"]:
                 root = s["path"]
                 if not os.path.isdir(root):
-                    SCAN["msg"] = f"Папка недоступна: {root}"
+                    off.append(os.path.basename(root) or root)
                     continue
-                for dp, dns, fns in os.walk(root):
+                for dp, dns, fns in os.walk(root, onerror=denied):
                     dns[:] = sorted(d for d in dns if not d.startswith((".", "@", "#", "$")) and d not in SYS_DIRS
                                     and not d.endswith((".photoslibrary", ".fcpbundle")))
                     stems = {os.path.splitext(f)[0].lower() for f in fns
@@ -226,36 +280,65 @@ def scan_sources():
                         p = os.path.join(dp, fn)
                         try:
                             size = os.path.getsize(p)
-                        except OSError:
+                            p.encode("utf-8")
+                        except (OSError, UnicodeError):
+                            odd += 1
                             continue
                         if size == 0:
                             continue
+                        if re.search(r"[\t\r\n]", p):       # у списку файлів ці знаки — роздільники
+                            odd += 1
+                            continue
                         rel = os.path.relpath(p, root)
+                        was = at.get(nfc(p))
+                        if was:
+                            if was[2] != str(size):
+                                if was[0] not in sent:      # ще не вивантажували — просто новий розмір
+                                    was[2] = str(size)
+                                else:                       # під тією ж назвою вже інший файл — це нова версія
+                                    k = versioned(f"./{s['label']}/{rel}", size)
+                                    if k not in keys:
+                                        r = [k, p, str(size), "disk"]
+                                        rows.append(r); at[nfc(p)] = r; keys.add(k); renewed += 1
+                                        SCAN["files"] += 1; SCAN["bytes"] += size
+                            continue
                         if nfc(p) in known or nfc(f"./{s['label']}/{rel}") in skipped:
                             continue
-                        if skip_live and ext in (".mov", ".mp4") and os.path.splitext(fn)[0].lower() in stems:
-                            continue   # відеочастина Live Photo
-                        known.add(nfc(p))
-                        rows.append(f"./{s['label']}/{rel}\t{p}\t{size}\tdisk")
+                        if skip_live and ext in (".mov", ".mp4") and os.path.splitext(fn)[0].lower() in stems and dates.is_live_video(p):
+                            continue   # відеочастина Live Photo (а не ролик з обкладинкою)
+                        k = f"./{s['label']}/{rel}"
+                        if k in keys:
+                            k = versioned(k, size)
+                            if k in keys:
+                                continue
+                        r = [k, p, str(size), "disk"]
+                        rows.append(r); at[nfc(p)] = r; keys.add(k)
                         SCAN["files"] += 1; SCAN["bytes"] += size
                         SCAN["videos" if ext in VIDEO_EXT else "photos"] += 1
-            tmp = WORK + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write("\n".join(rows) + ("\n" if rows else ""))
-            os.replace(tmp, WORK)
+            with WORK_LOCK:                # поки сканували, у чергу могли додатись файли з телефона
+                rows += [r[:4] for r in read_rows(WORK) if r[0] not in keys]
+                tmp = WORK + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write("".join("\t".join(r) + "\n" for r in rows))
+                os.replace(tmp, WORK)
             new = SCAN["files"]
             tot = {"files": 0, "bytes": 0, "photos": 0, "videos": 0}
-            for r in rows:
-                f = r.split("\t")
+            for f in rows:
                 tot["files"] += 1; tot["bytes"] += int(f[2])
                 tot["videos" if os.path.splitext(f[1])[1].lower() in VIDEO_EXT else "photos"] += 1
             SCAN.update(tot)
-            SCAN.update(msg=f"Нових файлів: {new}." if new else "Нових файлів немає.", at=time.time())
+            msg = [f"Нових файлів: {new}." if new else "Нових файлів немає."]
+            if renewed:
+                msg.append(f"З них змінених після бекапу: {renewed}.")
+            if off:
+                msg.append(f"Папка недоступна: {', '.join(off)}.")
+            if closed:
+                msg.append(f"Немає доступу до папок: {len(closed)}.")
+                log("Немає доступу: " + "; ".join(closed[:10]))
+            if odd:
+                msg.append(f"Не взято через знаки в назві: {odd}. Перейменуйте ці файли.")
+            SCAN.update(msg=" ".join(msg), at=time.time())
             log(f"Сканування: нових {new} файлів ({SCAN['bytes'] / 1e9:.1f} ГБ) у {len(c['sources'])} папках.")
-        except Exception as e:
-            SCAN["msg"] = f"Помилка сканування: {e}"
-        finally:
-            SCAN["busy"] = False
     threading.Thread(target=job, daemon=True).start()
 
 
@@ -334,16 +417,23 @@ def _supervisor(gen=0):
         if not mine():
             break
         try:
-            tail = open(LOG, encoding="utf-8").read()[-400:]
+            with open(LOG, "rb") as f:
+                f.seek(max(0, os.path.getsize(LOG) - 1500))
+                tail = f.read().decode("utf-8", "ignore")[-400:]
         except Exception:
             tail = ""
         if "Готово: усі файли оброблено" in tail:
             log("Бекап завершено.")
             ENGINE["want"] = False
             break
-        log(f"run.py завершився (код {code}), перезапуск через 60 с...")
-        for _ in range(60):
-            if not mine():
+        # лишились тільки файли, які зараз не беруться (не влізають, зникли): не смикаємо телефон щохвилини
+        idle = "Черга пройдена" in tail
+        if not idle:
+            log(f"run.py завершився (код {code}), перезапуск через 60 с...")
+        mark = lambda: os.path.getmtime(WORK) if os.path.exists(WORK) else 0
+        m0 = mark()
+        for _ in range(1800 if idle else 60):
+            if not mine() or idle and mark() != m0:
                 break
             time.sleep(1)
     if ENGINE["gen"] == gen:
@@ -362,7 +452,35 @@ def _stop_thermal():
     ENGINE["thermal"] = None
 
 
-def start():
+PF = {"busy": False}
+
+
+def preflight_run(force=False, accept=False):
+    """Перевірка Pixel (preflight.py). Повертає список перевірок; [] — телефона зараз немає на зв'язку."""
+    import preflight, wifiadb
+    adb = find_adb()
+    serial, _ = wifiadb.pick(adb, STATE, manage=False) if adb else (None, None)
+    if not serial:
+        return []
+    PF["busy"] = True
+    try:
+        return preflight.run(STATE, adb, serial, force, accept)
+    except Exception as e:   # noqa: BLE001 — збій самої перевірки не має зупиняти бекап
+        log(f"Перевірка телефона не вдалась: {e}")
+        return []
+    finally:
+        PF["busy"] = False
+
+
+START_LOCK = threading.Lock()
+
+
+def start(check=True, accept=False):
+    with START_LOCK:
+        return _start(check, accept)
+
+
+def _start(check, accept):
     if not os.path.exists(WORK):
         return "Спершу додайте папки і натисніть «Сканувати»."
     if not find_adb():
@@ -372,6 +490,14 @@ def start():
         return "Телефон не підключено або не дозволено налагодження USB."
     if is_running():
         return "Бекап уже працює."
+    if check:
+        import preflight
+        bad = preflight.blocked(preflight_run(accept=accept))
+        if bad and not accept:
+            log("Бекап не запущено: " + "; ".join(c["title"] for c in bad) + ".")
+            return "\n".join(x for c in bad for x in (c["title"], c["hint"]))
+        if is_running():                 # поки перевіряли, бекап уже запустили
+            return "Бекап уже працює."
     ENGINE.update(want=True, since=time.time(), gen=ENGINE["gen"] + 1)
     _start_thermal()
     ENGINE["thread"] = threading.Thread(target=_supervisor, args=(ENGINE["gen"],), daemon=True)
@@ -394,22 +520,25 @@ def cleanup_temp():
     """Видаляє з тимчасової папки копії, які вже вивантажено в Google Фото (є в done.txt). Лише файли всередині TEMP."""
     root = os.path.realpath(TEMP) + os.sep
     try:
-        done = {l.rstrip("\n") for l in open(os.path.join(STATE, "done.txt"), encoding="utf-8")}
+        done = {l.rstrip("\n") for l in rd(os.path.join(STATE, "done.txt"))}
     except OSError:
         return 0
     n = b = 0
     with WORK_LOCK:
         try:
-            rows = [l.rstrip("\n").split("\t") for l in open(WORK, encoding="utf-8")]
+            rows = [l.rstrip("\n").split("\t") for l in rd(WORK)]
         except OSError:
             rows = []
+    wait = {r[1] for r in rows if len(r) > 1 and r[0] not in done}      # за цим шляхом лежить ще не вивантажене
     for r in rows:
         if len(r) < 2 or r[0] not in done or not (r[0].startswith("./@iphone/") or r[0].startswith("./@android/")):
             continue
         fp = os.path.realpath(r[1])
-        if not fp.startswith(root) or not os.path.isfile(fp):
+        if not fp.startswith(root) or not os.path.isfile(fp) or r[1] in wait:
             continue
         try:
+            if len(r) > 2 and r[2].isdigit() and os.path.getsize(fp) != int(r[2]):
+                continue               # під старою назвою вже новий файл, його ще не поставили в чергу
             b += os.path.getsize(fp); os.remove(fp); n += 1
         except OSError:
             continue
@@ -447,12 +576,101 @@ def event(title, body=""):
     del EVENTS[:-20]
 
 
-def phone_kind(c=None):
+DEV = {"t": 0, "iphone": {}, "android": {}, "busy": False}     # які телефони видно (остання перевірка)
+
+
+def phones_probe():
+    """Перевіряє, які телефони видно зараз (кабель, Wi‑Fi)."""
+    import iphone, android
+    if DEV["busy"]:
+        return
+    DEV["busy"] = True
+    try:
+        for k, m in (("iphone", iphone), ("android", android)):
+            try:
+                DEV[k] = m.devices(STATE)
+            except Exception:
+                DEV[k] = {}
+        DEV["t"] = time.time()
+    finally:
+        DEV["busy"] = False
+
+
+def phones_state(c=None):
+    """Список телефонів для сторінки: вибрані, знайомі й видимі зараз, зі станом кожного."""
+    import iphone, android
     c = c or load_cfg()
-    k = c.get("phone_kind")
-    if k in ("iphone", "android"):
-        return k
-    return "android" if (c.get("android") or {}).get("on") and not (c.get("iphone") or {}).get("on") else "iphone"
+    fresh = time.time() - DEV["t"] < 90
+    act = dict(c, phones_off=False)
+    hidden = set(c.get("hidden_phones") or [])       # телефони, яких уже немає (кнопка «Прибрати»)
+    out = []
+    for k, m in (("iphone", iphone), ("android", android)):
+        on = [u for u in m.targets(STATE, act) if u]
+        known, now = m._known(STATE), DEV[k] if fresh else {}
+        for u in dict.fromkeys(on + sorted(known) + sorted(now)):
+            if u in hidden and u not in on and u not in now:
+                continue
+            v, n, p = known.get(u) or {}, now.get(u), m.PH.get(u) or {}
+            busy = bool(m.ST.get("busy") and m.ST.get("cur") in (u, None))
+            out.append({"kind": k, "id": u, "name": v.get("name") or (n or {}).get("name") or ("iPhone" if k == "iphone" else "Android"),
+                        "model": iphone.model_name(v.get("model")) if k == "iphone" else "", "end": u[-4:], "on": u in on,
+                        "link": n and n["link"], "trusted": n and n["trusted"], "probed": fresh, "busy": busy and u in on,
+                        "done_b": m.ST.get("done_b") if busy else 0, "need_b": m.ST.get("need_b") if busy else 0,
+                        "failed": bool(p.get("failed")), "ok_at": p.get("ok_at"), "msg": p.get("msg") or "", "warn": p.get("warn"),
+                        "lib": iphone.library_state(STATE, u) if k == "iphone" and u in on else None})
+    names = [x["name"] for x in out]
+    for x in out:     # однакові імена розрізняємо моделлю, а якщо й вона однакова — кінцем номера
+        x["title"] = x["name"] + (" · " + x["model"] if x["model"] and x["model"] != x["name"] else "")
+    titles = [x["title"] for x in out]
+    for x in out:
+        if titles.count(x["title"]) > 1:
+            x["title"] += " · …" + x["end"]
+        x["short"] = x["name"] if names.count(x["name"]) == 1 else (x["model"] or x["title"])
+    return out
+
+
+def phone_hide(uid):
+    """Прибрати телефон, якого вже немає, зі списку. Облік його файлів і ключі не змінюються;
+    якщо його знову підключать — з'явиться сам."""
+    if not re.match(r"^[0-9A-Za-z._:-]{4,80}$", uid):
+        return "Невідомий телефон."
+    import iphone, android
+    c = load_cfg()
+    for m in (iphone, android):
+        if uid in m.targets(STATE, dict(c, phones_off=False)):
+            return "Спершу зніміть галочку біля цього телефона."
+    c["hidden_phones"] = sorted(set(c.get("hidden_phones") or []) | {uid})
+    save_cfg(c)
+    return None
+
+
+def phones_set(kind, uid, on):
+    """Галочка біля телефона. Повертає текст помилки або None."""
+    import iphone, android
+    m = {"iphone": iphone, "android": android}.get(kind)
+    if not m or not re.match(r"^[0-9A-Za-z._:-]{4,80}$", uid):
+        return "Невідомий телефон."
+    if kind == "android" and uid == wifi_serial():
+        return "Це Pixel, через який іде вивантаження."
+    c = load_cfg(); s = c.setdefault(kind, {})
+    ids = [u for u in m.targets(STATE, dict(c, phones_off=False)) if u and u != uid]
+    if on:
+        ids.append(uid); c["phones_off"] = False
+        c["hidden_phones"] = [u for u in c.get("hidden_phones") or [] if u != uid]
+        s["dest"] = s.get("dest") or phone_dest(kind)
+    s["udids" if kind == "iphone" else "serials"] = ids
+    s.pop("udid", None); s["on"] = bool(ids)
+    save_cfg(c)
+    m.PH.pop(uid, None)
+    if on or (m.ST.get("busy") and m.ST.get("cur") == uid):
+        m.restart()
+    log(f"{'iPhone' if kind == 'iphone' else 'Android'} …{uid[-4:]}: {'додано до бекапу' if on else 'прибрано з бекапу'}.")
+    return None
+
+
+def wifi_serial():
+    import wifiadb
+    return wifiadb.info(STATE).get("serial")
 
 
 _PQ = {"sig": None, "n": 0}
@@ -461,17 +679,18 @@ _PQ = {"sig": None, "n": 0}
 def phone_pending():
     """Скільки файлів з телефона (iPhone/Android) ще не вивантажено в Google Фото."""
     try:
-        sig = (os.stat(WORK).st_mtime, os.stat(os.path.join(STATE, "done.txt")).st_mtime)
+        dn = os.path.join(STATE, "done.txt")       # у нового користувача цього файлу ще немає
+        sig = (os.stat(WORK).st_mtime, os.stat(dn).st_mtime if os.path.exists(dn) else 0)
     except OSError:
         return 0
     if sig != _PQ["sig"]:
         keys = set()
-        with open(WORK, encoding="utf-8") as f:
+        with rd(WORK) as f:
             for l in f:
                 if l.startswith(("./@iphone/", "./@android/")):
                     keys.add(l.split("\t", 1)[0])
-        if keys:
-            with open(os.path.join(STATE, "done.txt"), encoding="utf-8") as f:
+        if keys and sig[1]:
+            with rd(dn) as f:
                 for l in f:
                     keys.discard(l.rstrip("\n"))
         _PQ.update(sig=sig, n=len(keys))
@@ -479,52 +698,84 @@ def phone_pending():
 
 
 def phone_sync():
-    """Короткий стан копіювання з телефона — для меню у верхній панелі і сторінок."""
-    c = load_cfg(); k = phone_kind(c)
-    on = bool((c.get(k) or {}).get("on"))
-    if not on:
+    """Короткий стан копіювання з телефонів — для меню у верхній панелі і сторінок."""
+    c = load_cfg()
+    if c.get("phones_off"):
         return None
-    m = __import__(k).ST
-    name = "iPhone" if k == "iphone" else "Android"
-    if m.get("busy") and m.get("bytes"):
-        txt = f"{name}: копіюю {(m.get('copied') or 0) / 1e9:.1f} з {m['bytes'] / 1e9:.1f} ГБ"
-    elif m.get("busy"):
-        txt = f"{name}: перевіряю…"
-    elif m.get("failed"):
-        txt = f"{name}: немає зв’язку, повторю за 2 хв"
-    elif m.get("at"):
-        txt = f"{name}: усе скопійовано · {time.strftime('%H:%M', time.localtime(m['at']))}"
+    import iphone, android
+    ph = [x for x in phones_state(c) if x["on"]]
+    if not ph:
+        if not iphone.targets(STATE, c) and not android.targets(STATE, c):
+            return None
+        ph = [{"short": "Телефон", "name": "Телефон", "busy": False, "failed": False, "ok_at": None, "need_b": 0, "warn": None}]
+    name = ph[0]["name"] if len(ph) == 1 else "Телефони"
+    act = next((x for x in ph if x["busy"]), None)
+    bad, ok = [x for x in ph if x["failed"]], [x["ok_at"] for x in ph if x["ok_at"]]
+    pre = f"{act['short']}: " if act and len(ph) > 1 else ""
+    hm = lambda t: time.strftime("%H:%M", time.localtime(t))
+    if act and act["need_b"]:
+        txt = f"{pre}копіюю {act['done_b'] / 1e9:.1f} з {act['need_b'] / 1e9:.1f} ГБ"
+    elif act:
+        txt = f"{pre}перевіряю…"
+    elif any(x["warn"] for x in ph):
+        txt = next(x["warn"] for x in ph if x["warn"])
+    elif len(bad) == len(ph):
+        txt = "немає зв’язку, повторю за 2 хв"
+    elif bad:
+        txt = f"оновлено · {hm(max(ok))} · немає зв’язку: {', '.join(x['short'] for x in bad)}" if ok else f"немає зв’язку: {', '.join(x['short'] for x in bad)}"
+    elif ok:
+        txt = f"усе оновлено · {hm(max(ok))}"
     else:
-        txt = f"{name}: чекає першої перевірки"
-    left = phone_pending()
-    return {"kind": k, "name": name, "copy": txt.split(": ", 1)[-1], "text": txt, "busy": bool(m.get("busy")), "waiting": left,
-            "frac": (m.get("copied") or 0) / m["bytes"] if m.get("busy") and m.get("bytes") else None}
+        txt = "чекає першої перевірки"
+    return {"kind": "phones", "name": name, "copy": txt, "text": f"{name}: {txt}", "busy": bool(act), "waiting": phone_pending(),
+            "frac": act["done_b"] / act["need_b"] if act and act["need_b"] else None}
 
 
 def _watch_phones():
     """Після кожної перевірки телефона — сповіщення, якщо скопійовано нове."""
     import iphone, android
-    was = {"iphone": False, "android": False}
     while True:
-        for k, m in (("iphone", iphone.ST), ("android", android.ST)):
-            if was[k] and not m.get("busy") and (m.get("new") or 0) > 0:
-                name = "iPhone" if k == "iphone" else (m.get("device") or "Android")
-                event(f"З {name} скопійовано {m['new']} нових файлів",
+        for m in (iphone, android):
+            while m.NEWS:
+                name, n = m.NEWS.pop(0)
+                event(f"З {name} скопійовано {n} нових файлів",
                       "Вони вже в черзі на Google Фото. Після вивантаження копії приберуться з Mac.")
-            was[k] = bool(m.get("busy"))
         time.sleep(5)
+
+
+def _watch_heat():
+    """Сповіщення, коли батарея телефона перегрівається (дані з thermal.tsv, раз на хвилину)."""
+    hot = False
+    path = os.path.join(STATE, "thermal.tsv")
+    while True:
+        try:
+            if time.time() - os.path.getmtime(path) < 180:
+                with open(path, "rb") as f:
+                    f.seek(max(0, os.path.getsize(path) - 400))
+                    last = f.read().decode("utf-8", "ignore").strip().splitlines()[-1].split("\t")
+                t = float(last[1])
+                if not hot and t >= 43:
+                    hot = True
+                    event("Телефон перегрівається",
+                          "Вивантаження сповільнюється, а батарея від нагріву зношується. Охолодіть телефон: кулер на задній кришці, без чохла, подалі від тепла.")
+                elif hot and t <= 39:
+                    hot = False
+        except (OSError, ValueError, IndexError):
+            pass
+        time.sleep(60)
 
 
 def _prio_temp():
     """Файли з телефона йдуть у Google Фото першими: тимчасова папка — у списку пріоритетних."""
     p = os.path.join(STATE, "priority.txt")
     try:
-        have = [l.rstrip("\n") for l in open(p, encoding="utf-8")]
+        have = [l.rstrip("\n") for l in rd(p)]
     except OSError:
         have = []
     if TEMP not in have:
-        with open(p, "w", encoding="utf-8") as f:
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
             f.write("\n".join([TEMP] + [l for l in have if l.strip()]) + "\n")
+        os.replace(p + ".tmp", p)
 
 
 def android_new(rows):
@@ -540,18 +791,25 @@ def phone_new(rows, origin):
     """Файли, скопійовані з iPhone, — у чергу (work.tsv), без повного сканування. Ключі ./@iphone/…"""
     if not rows:
         return
-    t = 0
-    while SCAN["busy"] and t < 600:
-        time.sleep(2); t += 2
-    with WORK_LOCK:
-        have = set()
+    with WORK_LOCK:                    # сканування перечитує список перед записом, тож чекати на нього не треба
+        have, tail = {}, ""
         if os.path.exists(WORK):
-            with open(WORK, encoding="utf-8") as f:
-                have = {l.split("\t", 1)[0] for l in f}
-        add = [r for r in rows if r[0] not in have]
+            with rd(WORK) as f:
+                for tail in f:
+                    r = tail.rstrip("\n").split("\t")
+                    have[r[0]] = r[2] if len(r) > 2 else ""
+        add = []
+        for k, p, size in rows:
+            if k in have and have[k] != str(size):      # та сама назва, інший файл (правка на телефоні, назва повторилась)
+                k = versioned(k, size)
+            if k in have or re.search(r"[\t\r\n]", k + p):
+                continue
+            have[k] = str(size); add.append((k, p, size))
         if not add:
             return
         with open(WORK, "a", encoding="utf-8") as f:
+            if tail and not tail.endswith("\n"):        # останній рядок обірвався при аварії
+                f.write("\n")
             for k, p, size in add:
                 f.write(f"{k}\t{p}\t{size}\t{origin}\n")
     log(f"{'iPhone' if origin == 'iphone' else 'Android'}: у чергу додано {len(add)} файлів.")
@@ -567,6 +825,7 @@ def adopt():
         android.start_loop(load_cfg, STATE, log, android_new)
         threading.Thread(target=_cleanup_loop, daemon=True).start()
         threading.Thread(target=_watch_phones, daemon=True).start()
+        threading.Thread(target=_watch_heat, daemon=True).start()
     if engine_pids() and not ENGINE["want"]:
         ENGINE.update(want=True, since=time.time())
         if not plat.find_procs(os.path.join(HERE, "thermal_log"), literal=True):
@@ -615,8 +874,14 @@ def setup_state():
     srcs = [dict(s, ok=os.path.isdir(s["path"])) for s in c["sources"]]
     return {"sources": srcs, "scan": SCAN, "adb_job": ADB_JOB, "phone": phone_state(),
             "work": os.path.exists(WORK), "running": is_running(), "state_dir": STATE,
-            "iphone": _iphone_state(c), "android": _android_state(c), "temp": TEMP, "phone_kind": phone_kind(c), "phone_sync": phone_sync(), "lan_url": lan_url(), "lan_qr": _lan_qr(),
-            "theme": c.get("theme", "apple")}
+            "iphone": _iphone_state(c), "android": _android_state(c), "temp": TEMP, "phones": phones_state(c), "phones_on": bool(phone_sync()), "phone_sync": phone_sync(), "lan_url": lan_url(), "lan_qr": _lan_qr(),
+            "theme": c.get("theme", "classic"), "preflight": _preflight_state()}
+
+
+def _preflight_state():
+    import preflight
+    p = preflight.last(STATE)
+    return {"busy": PF["busy"], "at": p.get("at"), "checks": p.get("checks") or [], "account": p.get("seen_account"), "version": p.get("version")}
 
 
 def _lan_qr():
@@ -663,7 +928,7 @@ def _iphone_state(c):
     for m in ml:
         m["off_month"] = m["month"] in ex
     idx = iphone.load_index(STATE)
-    if idx and not iphone.ST.get("counts"):   # одразу після запуску — цифри з минулої перевірки, не порожньо
+    if idx:   # разом по всіх iPhone
         iphone.ST.update(files=len(idx), total_bytes=sum(e["size"] for e in idx), counts=iphone._counts(idx))
     return dict(iphone.ST, available=iphone.available(), months=ml,
                 **{k: v for k, v in ic.items() if k != "exclude_files"})
@@ -673,11 +938,16 @@ def _iphone_skip_sync(ic):
     """Вимкнені місяці: уже скопійовані файли з них не вивантажувати (user_skipped.txt, лише ключі ./@iphone/)."""
     import iphone
     ex = set(ic.get("exclude_months") or [])
-    keys = {f"./@iphone/{e['dir']}/{os.path.basename(e['path'])}" for e in iphone.load_index(STATE) if e["month"] in ex}
+    idx = iphone.load_index(STATE)
+    if not idx:
+        return
+    tags = {e.get("tag", "") for e in idx}      # рядки телефонів, списку яких зараз немає, не чіпаємо
+    keys = {iphone.row_key(e) for e in idx if e["month"] in ex}
     p = os.path.join(STATE, "user_skipped.txt")
     lines = []
     if os.path.exists(p):
-        lines = [l.rstrip("\n") for l in open(p, encoding="utf-8") if l.strip() and not l.startswith("./@iphone/")]
+        lines = [l.rstrip("\n") for l in rd(p) if l.strip() and not (
+            l.startswith("./@iphone/") and iphone.key_tag(l.split("\t")[0]) in tags)]
     lines += sorted(keys)
     with open(p + ".tmp", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + ("\n" if lines else ""))
@@ -687,7 +957,7 @@ def _iphone_skip_sync(ic):
 def iphone_export():
     import iphone
     names = {"new": "нове — ще не скопійовано", "copied": "скопійовано на диск (у черзі / вивантажено)",
-             "dup": "уже є в бекапі (не копіюється)", "live": "відео Live Photo (пропущено)", "off": "вимкнено вами"}
+             "dup": "уже є в бекапі (не копіюється)", "live": "відео Live Photo (пропущено)", "draft": "iPhone ще обробляє фото — заберу готове", "trash": "видалено на iPhone (пропущено)", "off": "вимкнено вами"}
     idx = iphone.load_index(STATE)
     if not idx:
         return None
@@ -709,19 +979,28 @@ def handle_post(path, data):
             return 200, {"ok": not err, "msg": err or f"Додано: {p}"}
         return 200, {"ok": False, "msg": ""}
     if path == "/api/remove":
-        remove_source(data.get("path", "")); return 200, {"ok": True}
+        remove_source(str(data.get("path", ""))); return 200, {"ok": True}
     if path == "/api/scan":
         scan_sources(); return 200, {"ok": True}
     if path == "/api/install-adb":
         install_adb(); return 200, {"ok": True}
     if path == "/api/start":
-        err = start(); return 200, {"ok": not err, "msg": err or "Бекап запущено."}
+        err = start(accept=bool(data.get("force"))); return 200, {"ok": not err, "msg": err or "Бекап запущено.", "check": bool(err and "\n" in err)}
+    if path == "/api/preflight":
+        if not PF["busy"]:
+            threading.Thread(target=preflight_run, args=(True,), daemon=True).start()
+        return 200, {"ok": True}
+    if path == "/api/files/confirm":
+        import files
+        n = files.confirm(STATE)
+        log(f"Файли без підтвердження позначено перевіреними: {n}.")
+        return 200, {"ok": True, "count": n}
     if path == "/api/stop":
         stop(); return 200, {"ok": True, "msg": "Бекап зупинено."}
     if path == "/api/files/export":
         import files
         try:
-            out, n = files.export(STATE, data.get("path") or "/")
+            out, n = files.export(STATE, data.get("path") or "/", data.get("which") or "todo")
             return 200, {"ok": True, "count": n, "name": os.path.basename(out)}
         except Exception as e:   # noqa: BLE001
             return 200, {"ok": False, "msg": str(e)}
@@ -750,9 +1029,9 @@ def handle_post(path, data):
                     break
                 time.sleep(2)
             time.sleep(1)
-            err = start()
+            err = start(check=False)
             if err and "вже працює" in err:
-                time.sleep(10); err = start()
+                time.sleep(10); err = start(check=False)
             if err:
                 log("Перезапуск: " + err)
         threading.Thread(target=job, daemon=True).start()
@@ -765,6 +1044,7 @@ def handle_post(path, data):
         files.dates_check(STATE, log); return 200, {"ok": True}
     if path == "/api/iphone":
         import iphone
+        picked = pick_folder() if data.get("pick") else None      # вікно може бути відкрите довго — налаштування читаємо після нього
         c = load_cfg(); ic = c.get("iphone") or {}
         if "on" in data:
             ic["on"] = bool(data["on"])
@@ -779,34 +1059,55 @@ def handle_post(path, data):
             ex = set(ic.get("exclude_months") or [])
             (ex.discard if data.get("include") else ex.add)(str(data["month"]))
             ic["exclude_months"] = sorted(ex)
-            _iphone_skip_sync(ic)
+            import files
+            with files.WRITE:
+                _iphone_skip_sync(ic)
         if data.get("pick"):
-            p = pick_folder()
-            if not p:
+            if not picked:
                 return 200, {"ok": False, "msg": ""}
-            ic["dest"] = p
+            ic["dest"] = picked
         if ic.get("on") and not ic.get("dest"):
             ic["dest"] = phone_dest("iphone")
         c["iphone"] = ic; save_cfg(c)
         if ic.get("on"):
             iphone.restart()      # нові умови — одразу перелічити файли наново
         return 200, {"ok": True}
-    if path == "/api/phone":
-        c = load_cfg(); k = data.get("kind")
-        if k in ("iphone", "android"):
-            old = phone_kind(c)
-            if k != old:
-                was_on = bool((c.get(old) or {}).get("on"))
-                c.setdefault(old, {})["on"] = False
-                if was_on:
-                    c.setdefault(k, {})["on"] = True
-                    c[k].setdefault("dest", phone_dest(k))
-            c["phone_kind"] = k; save_cfg(c)
-            if (c.get(k) or {}).get("on"):
-                __import__(k).restart()
+    if path == "/api/phones":
+        import iphone, android
+        if data.get("hide"):
+            err = phone_hide(str(data["hide"]))
+            return 200, {"ok": not err, "msg": err or ""}
+        if "id" in data:
+            err = phones_set(str(data.get("kind")), str(data["id"]), bool(data.get("on")))
+            return 200, {"ok": not err, "msg": err or ""}
+        c = load_cfg()
+        if data.get("on") and not iphone.targets(STATE, dict(c, phones_off=False)) and not android.targets(STATE, dict(c, phones_off=False)):
+            phones_probe()
+            see = [(k, u) for k in ("iphone", "android") for u, v in DEV[k].items() if v["trusted"]]
+            if len(see) != 1:
+                return 200, {"ok": False, "msg": "Поставте галочку біля телефона, з якого забирати фото." if see else "Телефон не знайдено. Підключіть його кабелем."}
+            err = phones_set(see[0][0], see[0][1], True)
+            return 200, {"ok": not err, "msg": err or ""}
+        c["phones_off"] = not data.get("on"); save_cfg(c)
+        for m in (iphone, android):
+            if data.get("on") or m.ST.get("busy"):
+                m.restart()
+        return 200, {"ok": True}
+    if path == "/api/phones/devices":
+        phones_probe(); return 200, {"ok": True, "phones": phones_state()}
+    if path == "/api/phones/dups":
+        c = load_cfg()
+        for k in ("iphone", "android"):
+            c.setdefault(k, {})["skip_dups"] = bool(data.get("on"))
+        save_cfg(c); return 200, {"ok": True}
+    if path in ("/api/phones/sync", "/api/phones/restart"):
+        import iphone, android
+        for m in (iphone, android):
+            (m.sync_now if path.endswith("sync") else m.restart)()
         return 200, {"ok": True}
     if path == "/api/android":
         import android
+        picked = pick_folder() if data.get("pick") else None
         c = load_cfg(); ac = c.get("android") or {}
         if "on" in data:
             ac["on"] = bool(data["on"])
@@ -815,10 +1116,9 @@ def handle_post(path, data):
         if "skip_live" in data:
             ic = c.get("iphone") or {}; ic["skip_live"] = bool(data["skip_live"]); c["iphone"] = ic
         if data.get("pick"):
-            p = pick_folder()
-            if not p:
+            if not picked:
                 return 200, {"ok": False, "msg": ""}
-            ac["dest"] = p
+            ac["dest"] = picked
         if ac.get("on") and not ac.get("dest"):
             ac["dest"] = phone_dest("android")
         c["android"] = ac; save_cfg(c)

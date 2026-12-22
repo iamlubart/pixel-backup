@@ -78,6 +78,9 @@ PHOTOS = "com.google.android.apps.photos"
 
 BATCH_BYTES = int(float(os.environ.get("BATCH_BYTES", "2000000000")))
 IDLE_PHONE = threading.Event()
+QUEUE_EMPTY = threading.Event()   # у черзі нічого немає, чекаємо нових файлів
+QUEUE_END = threading.Event()     # копіювальник пройшов усю чергу (а не зупинився через збій)
+RESTING = threading.Event()       # і телефон усе вивантажив: не чіпаємо його екран, хай спить
 HANDOVER_BYTES = int(os.environ.get("HANDOVER_BYTES", "200000000"))
 FIRST_BATCH_BYTES = int(os.environ.get("FIRST_BATCH_BYTES", "500000000"))
 COPY_OK = threading.Event()   # копіювати на телефон лише коли поточна частина майже вивантажена
@@ -98,15 +101,75 @@ MAX_WAIT_MIN = 360
 
 _log_lock = threading.Lock()
 SIZES = {}
+PATHS = {}
 stop = threading.Event()
 
 
 def log(msg):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
     with _log_lock:
-        print(line, flush=True)
-        with open(LOG, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        try:                       # повний диск Mac не має зупиняти бекап через один рядок журналу
+            print(line, flush=True)
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+
+
+def rd(p):
+    """Файл стану на читання: пошкоджений рядок (обрив живлення, повний диск) не має зупиняти бекап."""
+    return open(p, encoding="utf-8", errors="replace")
+
+
+def add_lines(p, lines):
+    """Дописує рядки. Якщо останній рядок обірваний (немає переносу) — спершу закриває його."""
+    with open(p, "ab") as f:
+        if f.tell():
+            with open(p, "rb") as g:
+                g.seek(-1, 2)
+                if g.read(1) != b"\n":
+                    f.write(b"\n")
+        f.write("".join(l + "\n" for l in lines).encode("utf-8", "replace"))
+
+
+_LOCK_F = []
+
+
+def only_one():
+    """Два рушії одночасно копіювали б ті самі файли й прибирали один за одним."""
+    try:
+        import fcntl
+    except ImportError:            # Windows
+        return True
+    f = open(os.path.join(STATE, "engine.lock"), "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    _LOCK_F.append(f)
+    return True
+
+
+def camera_names():
+    """Наші файли в Camera на телефоні. None — телефон не відповів (це не те саме, що «файлів немає»)."""
+    out = sh(f"ls {CAM}; echo __END__", timeout=60).split("\n")
+    out = [l.rstrip("\r") for l in out]
+    if "__END__" not in out:
+        return None
+    return [l for l in out if l.startswith("NAS_")]
+
+
+def camera_names_sure():
+    while not stop.is_set():
+        try:
+            n = camera_names()
+        except subprocess.TimeoutExpired:
+            n = None
+        if n is not None:
+            return n
+        time.sleep(5)
+        wait_device()
+    return []
 
 
 try:
@@ -146,6 +209,47 @@ def sh(script, timeout=600):
 
 
 LINK = {"v": None}
+
+
+SCREEN = {"on": None}   # що ми востаннє зробили з екраном телефона
+
+
+LONG_OFF = 1800000   # 30 хв: без зарядки «не вимикати екран» не діє, тож на час роботи піднімаємо сам тайм-аут
+
+
+def _screen_timeout(on):
+    """На час роботи — 30 хв, між бекапами — те значення, яке було на телефоні."""
+    p = os.path.join(STATE, "screen_timeout.txt")
+    if on:
+        cur = sh("settings get system screen_off_timeout", timeout=15).strip()
+        if cur.isdigit() and int(cur) < LONG_OFF:
+            with open(p, "w") as f:
+                f.write(cur)
+            sh(f"settings put system screen_off_timeout {LONG_OFF}", timeout=15)
+    elif os.path.exists(p):
+        old = open(p).read().strip()
+        if old.isdigit():
+            sh(f"settings put system screen_off_timeout {old}", timeout=15)
+
+
+def phone_screen(on, quiet=False):
+    """Під час роботи екран Pixel увімкнений постійно, між бекапами — вимкнений.
+    Раз на кожну зміну: якщо між бекапами телефоном користуються, екран не гасимо повторно."""
+    if SCREEN["on"] is on:
+        return
+    try:
+        if not phone_ready():
+            return            # спробуємо наступного разу
+        want = "7" if on else "0"
+        _screen_timeout(on)
+        got = sh(f"settings put global stay_on_while_plugged_in {want}; input keyevent {224 if on else 223}; "
+                 "settings get global stay_on_while_plugged_in", timeout=20).strip()
+        if got == want:
+            SCREEN["on"] = on
+            if not on and not quiet:
+                log("Нових файлів немає — екран телефона вимкнено.")
+    except Exception:
+        pass
 
 
 def phone_ready():
@@ -280,10 +384,12 @@ def _tap_status(xml):
     """Натискає кнопку стану бекапу зліва вгорі на головній Google Фото. True, якщо натиснули."""
     """У Google Фото зліва вгорі є кнопка стану бекапу. Натискаємо її, щоб на екрані була сторінка бекапу
     (там видно «Backing up N», «N min remaining»). Якщо панель уже відкрита (є «Dismiss») або кнопки немає — нічого."""
+    scr = re.search(r'bounds="\[0,0\]\[(\d+),(\d+)\]"', xml)      # у Pixel 2–5 екран вищий, є виріз
+    W, H = (int(scr.group(1)), int(scr.group(2))) if scr else (1080, 1920)
     for m in re.finditer(r'<node [^>]*?text="([^"]+)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
         t = m.group(1)
         x1, y1, x2, y2 = map(int, m.group(2, 3, 4, 5))
-        if y2 <= 200 and x1 < 700 and STATUS_TEXT.search(t):
+        if y2 <= max(200, H * 0.14) and x1 < max(700, W * 0.65) and STATUS_TEXT.search(t):
             sh(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}", timeout=15)
             return True
     return False
@@ -322,6 +428,9 @@ def ui_watcher():
     """Стежить за екраном телефона: під час вивантаження кожні 8 с, інакше кожні 30 с."""
     while not stop.is_set():
         time.sleep(2)
+        if RESTING.is_set():
+            _OFF[0] = 0
+            continue
         if time.time() - UI_SEEN[0] >= (8 if UPLOADING.is_set() else 30):
             try:
                 read_photos_ui()
@@ -370,6 +479,7 @@ def backup_complete():
 
 
 _EMA = [None]
+SAVER = [False]    # Google Фото на цьому Pixel стискає файли (Pixel 2–5)
 
 
 MULTI = {}   # кілька частин на телефоні одночасно (залишки після перезапуску, режим «Заповнити телефон»)
@@ -378,9 +488,9 @@ MULTI = {}   # кілька частин на телефоні одночасн�
 def write_live(B, sent_b, size_sum, rate_b, minute):
     _EMA[0] = rate_b if _EMA[0] is None else 0.8 * _EMA[0] + 0.2 * rate_b   # згладжена швидкість
     rate_b = _EMA[0]
-    eta = (size_sum - sent_b) / rate_b if rate_b > 1000 and size_sum > sent_b else None
+    eta = None if SAVER[0] else (size_sum - sent_b) / rate_b if rate_b > 1000 and size_sum > sent_b else None
     d = dict(batch=B, t=time.time(), sent=sent_b, size=size_sum, rate=rate_b, minute=minute,
-             eta=eta, g_left=UI.get("left"), g_min=UI.get("min"), g_state=UI.get("state"), **MULTI)
+             eta=eta, g_left=UI.get("left"), g_min=UI.get("min"), g_state=UI.get("state"), saver=SAVER[0], **MULTI)
     # тимчасовий файл свій для кожного процесу; збій запису живого стану не має зупиняти бекап
     tmp = os.path.join(STATE, "live.json.%d.tmp" % os.getpid())
     try:
@@ -429,15 +539,21 @@ def purge_deleted(force=False):
     try:
         out = sh("content query --uri content://media/external/file --projection _id:_data "
                  "--where \"_data LIKE '%/DCIM/Camera/NAS_%'\"", timeout=60)
-        have = {l.strip() for l in sh(f"ls {CAM}", timeout=60).splitlines()}
+        have = camera_names()
     except Exception:
         return {}
+    if have is None:               # зв'язок обірвався між двома командами — не робити висновку, що все видалено
+        return {}
+    have = set(have)
     gone = {}
-    for m in re.finditer(r"_id=(\d+), _data=\S*/DCIM/Camera/(NAS_\S+)", out):
-        rid, name = m.group(1), m.group(2)
-        if name in have:
+    for m in re.finditer(r"_id=(\d+), _data=[^\n]*?/DCIM/Camera/(NAS_[^\n]+)", out):
+        rid, name = m.group(1), m.group(2).rstrip("\r")
+        if name in have or not re.fullmatch(r"[^'\"$`\\]+", name):
             continue
-        sh(f"content delete --uri content://media/external/file --where \"_id={rid}\"", timeout=60)
+        # Android разом із записом видаляє й сам файл, тож телефон ще раз перевіряє, що файлу справді немає
+        r_ = sh(f"[ -e '{CAM}/{name}' ] && echo HAVE || {{ content delete --uri content://media/external/file --where \"_id={rid}\"; echo GONE; }}", timeout=60)
+        if "GONE" not in r_:
+            continue
         gone[name] = None
     if not gone:
         return {}
@@ -445,7 +561,7 @@ def purge_deleted(force=False):
     for name in gone:
         bf = os.path.join(STATE, f"batch_{name.split('_')[1]}.txt")
         try:
-            for l in open(bf, encoding="utf-8"):
+            for l in rd(bf):
                 q = l.rstrip("\n").split("\t")
                 if len(q) >= 2 and q[0] == name:
                     gone[name] = q[1]
@@ -555,7 +671,10 @@ def photos_to_front():
 
 
 def sanitize(name):
-    return re.sub(r"[\x00-\x2c\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f]", "_", name)
+    """Назва файлу на телефоні: без спецсимволів і будь-яких пробілів, не довша за межу Android (255 байт)."""
+    name = re.sub(r"[\x00-\x2c\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\xa0\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ud800-\udfff]|\s", "_", name)
+    base, ext = os.path.splitext(name)
+    return base.encode("utf-8")[:200 - len(ext.encode("utf-8"))].decode("utf-8", "ignore") + ext if len(name.encode("utf-8")) > 200 else name
 
 
 def scan(paths):
@@ -569,7 +688,7 @@ def scan(paths):
 
 def read_set(p):
     try:
-        with open(p, encoding="utf-8") as f:
+        with rd(p) as f:
             return {l.rstrip("\n") for l in f if l.strip()}
     except FileNotFoundError:
         return set()
@@ -581,23 +700,28 @@ def load_fixes():
     p = os.path.join(STATE, "dates.tsv")
     if not os.path.exists(p):
         return None
-    for line in open(p, encoding="utf-8"):
+    for line in rd(p):
         r = line.rstrip("\n").split("\t")
         if len(r) >= 5:
             checked.add(r[0])
             if r[1] == "fix" and r[4]:
-                fx[r[0]] = int(time.mktime(time.strptime(r[4], "%Y-%m-%d %H:%M:%S")))
+                try:
+                    fx[r[0]] = int(time.mktime(time.strptime(r[4], "%Y-%m-%d %H:%M:%S")))
+                except (ValueError, OverflowError):
+                    checked.discard(r[0])
     return fx, checked
 
 
 def fix_epoch(key, src, fixes):
     if fixes is not None and key in fixes[1]:
         return fixes[0].get(key)
-    r = dates.check((key, src, "0", ""))
-    with open(os.path.join(STATE, "dates_live.tsv"), "a", encoding="utf-8") as f:
-        f.write("\t".join(r) + "\n")
-    if r[1] == "fix" and r[4]:
-        return int(time.mktime(time.strptime(r[4], "%Y-%m-%d %H:%M:%S")))
+    try:                           # пошкоджений файл не має зупиняти чергу: іде зі своєю датою
+        r = dates.check((key, src, "0", ""))
+        add_lines(os.path.join(STATE, "dates_live.tsv"), ["\t".join(r)])
+        if r[1] == "fix" and r[4]:
+            return int(time.mktime(time.strptime(r[4], "%Y-%m-%d %H:%M:%S")))
+    except Exception as e:   # noqa: BLE001
+        log(f"  Не вдалося прочитати дату: {key} ({type(e).__name__}) — лишаю дату файлу.")
     return None
 
 
@@ -678,7 +802,7 @@ def apply_priority(rest, sig_box, pos=None):
     """Якщо список пріоритетних папок змінився — ставить їхні файли на початок черги (порядок решти зберігається)."""
     try:
         st = os.stat(PRIORITY); sig = (st.st_mtime, st.st_size)
-        pr = [l.rstrip("\n").rstrip("/") + "/" for l in open(PRIORITY, encoding="utf-8") if l.strip()]
+        pr = [l.rstrip("\n").rstrip("/") + "/" for l in rd(PRIORITY) if l.strip()]
     except OSError:
         sig, pr = None, []
     if sig == sig_box[0]:
@@ -728,18 +852,35 @@ def pull_new(todo, wsig):
     wsig[0] = sg
     have = {w[0] for w in todo} | read_set(DONE) | EXCLUDE
     new = []
-    for l in open(WORK, encoding="utf-8"):
+    for l in rd(WORK):
         p = l.rstrip("\n").split("\t")
         if len(p) >= 4 and p[2].isdigit() and p[0] not in have:
             new.append((p[0], p[1], int(p[2]), p[3]))
             have.add(p[0])
     new.sort(key=lambda w: w[1].lower())
     TOTAL += len(new)
-    SIZES.update({w[0]: w[2] for w in new})
+    SIZES.update({w[0]: w[2] for w in new}); PATHS.update({w[0]: w[1] for w in new})
     return new
 
 
+RETRY = []          # рядки черги, які не дійшли до Google Фото, — копіювальник бере їх знову
+FRESH = 60          # с: файл змінювали щойно — його, можливо, ще записують (експорт, завантаження)
+MAX_TRIES = 3
+
+
 def copier(todo, q):
+    """Будь-яка несподівана помилка копіювальника завершує рушій (сторож запустить його знову),
+    а не лишає його «живим», але без роботи."""
+    try:
+        _copier(todo, q)
+        QUEUE_END.set()
+    except Exception:   # noqa: BLE001
+        import traceback
+        log("Копіювальник зупинився через помилку, перезапускаю бекап: " + traceback.format_exc()[-600:])
+        q.put(None)
+
+
+def _copier(todo, q):
     fixes = load_fixes()
     log("Дати: " + ("беру з повної перевірки dates.tsv, решту перевіряю перед копіюванням."
                     if fixes else "повна перевірка ще не готова — перевіряю кожен файл перед копіюванням."))
@@ -748,8 +889,19 @@ def copier(todo, q):
     i, copied_files = 0, 0
     pr_sig = [object()]   # щоб перше застосування відбулося завжди
     pos = {w[0]: n for n, w in enumerate(todo)}
-    tries = {}
+    tries, failed, gone_told = {}, {}, set()
+    retry_at = [time.time()]
     first_batch = True
+
+    def later(w, why):
+        """Файл не вдалося скопіювати: у кінець черги, до MAX_TRIES разів; далі — раз на годину."""
+        k = w[0]
+        tries[k] = tries.get(k, 0) + 1
+        if tries[k] < MAX_TRIES:
+            todo.append(w)
+        else:
+            failed[k] = w
+            log(f"  {why}: {k} — відкладаю, спробую пізніше.")
     deferred, deferred_vols = set(), set()
     wsig = [_sig(WORK)]
     told = [False]
@@ -759,7 +911,7 @@ def copier(todo, q):
         if _sig(sk_path) != sk_sig[0]:      # користувач прибрав папку з бекапу — не копіюємо її файли
             sk_sig[0] = _sig(sk_path)
             try:
-                skip_now = {l.split("\t")[0] for l in open(sk_path, encoding="utf-8")}
+                skip_now = {l.split("\t")[0] for l in rd(sk_path)}
             except OSError:
                 skip_now = set()
             before = len(todo) - i
@@ -772,13 +924,23 @@ def copier(todo, q):
             todo[i:i] = new                     # нові файли (напр. з iPhone) — у найближчі частини
             for k, w in enumerate(new):
                 pos[w[0]] = -len(new) + k
-            told[0] = False
+            told[0] = False; QUEUE_EMPTY.clear()
             log(f"У списку нові файли: {len(new)} — додаю в чергу.")
+        while RETRY:
+            todo.append(RETRY.pop(0)); QUEUE_EMPTY.clear()
         if i >= len(todo):
             if waits_for_more():
+                if failed and time.time() - retry_at[0] > 3600:      # рушій не перезапускається — повторюємо самі
+                    retry_at[0] = time.time()
+                    back = [w for w in failed.values() if os.path.exists(real_path(w[1]))]
+                    for w in back:
+                        failed.pop(w[0]); tries[w[0]] = MAX_TRIES - 1; todo.append(w)
+                    if back:
+                        QUEUE_EMPTY.clear(); continue
                 if not told[0]:
                     log("Усе з черги вивантажено. Чекаю нових файлів з iPhone…")
                     told[0] = True
+                QUEUE_EMPTY.set()
                 stop.wait(60)
                 continue
             break
@@ -805,9 +967,13 @@ def copier(todo, q):
             # за 1–2 хв, а не чекав, поки скопіюються 6 ГБ
             limit = min(limit, FIRST_BATCH_BYTES); first_batch = False
         # місце: потрібна частина (або найбільший файл) + 1 ГБ запасу
-        while (free_bytes() < (todo[i][2] + FILL_RESERVE if fill_on() else max(limit, todo[i][2]) + 1_000_000_000)
-               and not stop.is_set()):
-            time.sleep(30)
+        limit = wait_room(todo[i], limit, q)
+        if limit is None:
+            if not stop.is_set():
+                w = todo[i]; i += 1
+                later(w, "Файл не влізає на телефон")
+                attention("too_big", "Файл не влізає на Pixel", os.path.basename(w[1]) + f" — {w[2] / 1e9:.0f} ГБ. Решта файлів іде далі.")
+            continue
         no = next_batch_no()
         B = f"{no:05d}"
         bdir = f"{STAGE}/b{B}"
@@ -816,6 +982,7 @@ def copier(todo, q):
         open(bfile, "w").close()
         log(f"Частина {B}: копіюю на телефон (залишилось {len(todo) - i} файлів)...")
         rows, size_sum, touches = [], 0, []
+        spun = 0             # скільки файлів поспіль відклали, бо їх ще записують
         while i < len(todo) and not stop.is_set():
             key, src, size, origin = todo[i]
             if rows and (size_sum + size > limit or len(rows) >= MAX_BATCH_FILES):
@@ -841,9 +1008,34 @@ def copier(todo, q):
             if not wait_source(src):
                 if stop.is_set():
                     break
+                failed[key] = todo[i]
                 i += 1
-                log(f"Файл не знайдено, пропускаю (наступного запуску спробую знову): {key}")
+                if key not in gone_told:
+                    gone_told.add(key)
+                    log(f"Файл не знайдено, пропускаю (наступного запуску спробую знову): {key}")
                 continue
+            try:
+                st0 = os.stat(src)
+            except OSError:
+                w = todo[i]; i += 1; later(w, "Файл не читається"); continue
+            if not key.startswith("./@") and -600 < time.time() - st0.st_mtime < FRESH:
+                if spun >= len(todo) - i:          # лишились тільки файли, які ще записують
+                    if rows:
+                        break
+                    beat(); stop.wait(15); spun = 0
+                    continue
+                if spun == 0 and key not in gone_told:
+                    gone_told.add(key); log(f"  Файл ще записують — візьму, коли буде готовий: {key}")
+                spun += 1; todo.append(todo[i]); i += 1
+                continue
+            spun = 0
+            w = (key, src, st0.st_size, origin)
+            if st0.st_size != size:                # файл змінився після сканування
+                size = st0.st_size
+                SIZES[key] = size
+                if rows and size_sum + size > limit:
+                    todo[i] = w
+                    break
             i += 1
             name = f"NAS_{B}_{len(rows) + 1:04d}_{sanitize(os.path.basename(key))}"
             t_start = time.time()
@@ -851,12 +1043,10 @@ def copier(todo, q):
                 # зависле копіювання не чекаємо годину: щонайменше 0,5 МБ/с, але не менше 5 хв
                 r = push_file(src, f"{bdir}/{name}", timeout=max(300, size / 5e5))
             except subprocess.TimeoutExpired:
-                tries[key] = tries.get(key, 0) + 1
-                log(f"Копіювання зависло: {key} — " + ("пробую ще раз." if tries[key] <= 2 else "пропускаю до наступного запуску."))
+                log(f"Копіювання зависло: {key}.")
                 wait_device()
                 sh(f"rm -f '{bdir}/{name}'")
-                if tries[key] <= 2:
-                    i -= 1
+                later(w, "Копіювання зависає")
                 continue
             # не перевантажувати флеш-пам'ять телефона, поки Google Фото вивантажує
             pause = (size / (VIDEO_COPY_RATE if is_video else COPY_RATE) if UPLOADING.is_set() else 0) - (time.time() - t_start)   # телефон нічого не вивантажує — копіюємо на повній
@@ -864,8 +1054,24 @@ def copier(todo, q):
                 time.sleep(pause)
             if r.returncode != 0:
                 log(f"ПОМИЛКА копіювання: {key} ({origin}): {(r.stderr or r.stdout).strip()[-200:]}")
+                lost_link = not phone_here()
                 wait_device()
-                sh(f"rm -f '{bdir}/{name}'")   # недокопійований шматок не має потрапити в Google Фото
+                sh(f"mkdir -p {bdir}; rm -f '{bdir}/{name}'")   # недокопійований шматок не має потрапити в Google Фото
+                if lost_link:                      # винен кабель чи Wi‑Fi, а не файл — спроби не рахуємо
+                    todo.append(w)
+                else:
+                    later(w, "Не вдалося скопіювати")
+                    time.sleep(2)
+                continue
+            try:
+                st1 = os.stat(src)
+                same = (st1.st_size, st1.st_mtime_ns) == (st0.st_size, st0.st_mtime_ns)
+            except OSError:
+                same = True                        # диск від'єднали вже після копіювання — копія ціла
+            if not same:
+                sh(f"rm -f '{bdir}/{name}'")
+                log(f"  Файл змінився під час копіювання — візьму ще раз: {key}")
+                todo.append(w)
                 continue
             ep = fix_epoch(key, src, fixes)
             if ep:
@@ -880,7 +1086,12 @@ def copier(todo, q):
         if touches:
             sh("; ".join(touches))
         if not rows:
-            break
+            sh(f"rmdir {bdir}")                    # нічого не скопіювали: порожня частина не потрібна
+            try:
+                os.remove(bfile)
+            except OSError:
+                pass
+            continue
         log(f"Частина {B}: підготовлено {len(rows)} файлів, {size_sum // 1_000_000} МБ (чекає черги).")
         q.put((B, bdir, rows, size_sum))   # блокується, поки попередня ще чекає
     q.put(None)
@@ -888,23 +1099,83 @@ def copier(todo, q):
 
 # ---------------- вивантаження ----------------
 def finish(B, rows, uncertain):
+    wait_device()
     paths = [f"{CAM}/{n}" for n, _, _ in rows]
     for k in range(0, len(paths), 40):
         sh("rm -f " + " ".join(paths[k:k + 40]))
     scan(paths)
-    with open(DONE, "a", encoding="utf-8") as f:
-        for _, key, _ in rows:
-            f.write(key + "\n")
-    if uncertain:
-        with open(UNCERTAIN, "a", encoding="utf-8") as f:
-            for _, key, _ in rows:
-                f.write(key + "\n")
+    if uncertain:                  # спершу «без підтвердження»: обрив між двома записами не має сховати цю позначку
+        add_lines(UNCERTAIN, [r[1] for r in rows])
+    add_lines(DONE, [r[1] for r in rows])
     log(f"Частина {B} завершена. Усього оброблено: {len(read_set(DONE))} / {TOTAL}")
 
 
 MIN_FREE = int(os.environ.get("MIN_FREE", "6000000000"))
 FILL_FLAG = os.path.join(STATE, "fill_phone")
 FILL_RESERVE = 3_000_000_000   # у режимі «заповнити телефон» лишаємо на телефоні 3 ГБ — щоб Pixel «дихав»
+
+
+def phone_here():
+    try:
+        return phone_ready()
+    except Exception:
+        return False
+
+
+def wait_room(w, limit, q):
+    """Чекає місця на телефоні. Повертає дозволений розмір частини або None, якщо файл не влізе ніколи."""
+    size = w[2]
+    try:
+        size = os.path.getsize(real_path(w[1]))
+    except OSError:
+        pass
+    while not stop.is_set():
+        free = free_bytes()
+        if free >= (size + FILL_RESERVE if fill_on() else max(limit, size) + 1_000_000_000):
+            clear_attention("phone_full")
+            return limit
+        # телефон уже вільний від наших файлів, а місця все одно мало — чекати нічого
+        if free and not fill_on() and IDLE_PHONE.is_set() and q.empty() and phone_here() and camera_names() == []:
+            if free >= size + 1_000_000_000:
+                clear_attention("phone_full")
+                return max(size, free - 1_000_000_000)
+            if free > 3_000_000_000 or size < 500_000_000 and free > 1_500_000_000:
+                return None
+            attention("phone_full", "На Pixel немає місця",
+                      "Пам’ять телефона зайняли інші файли. Звільніть на ньому кілька гігабайтів — бекап продовжиться сам.")
+        beat()
+        time.sleep(30)
+    return None
+
+
+def to_camera(B, bdir, rows):
+    """Переносить готову частину в Camera і перевіряє, що кожен файл справді там і повного розміру.
+    Чого немає — повертається в чергу; інакше програма вважала б вивантаженим те, чого Google Фото не бачив."""
+    have = {}
+    for _ in range(4):
+        wait_device()
+        if stop.is_set():
+            return []
+        try:
+            sh(f"mv {bdir}/* {CAM}/; rmdir {bdir}")
+            out = sh(f"cd {CAM} && stat -c '%s|%n' NAS_{B}_*; echo __END__", timeout=120)
+        except subprocess.TimeoutExpired:
+            continue
+        if "__END__" not in out:
+            time.sleep(5)
+            continue
+        have = {n.rstrip("\r"): int(z) for z, _, n in (l.partition("|") for l in out.split("\n")) if z.isdigit()}
+        if all(have.get(n) == SIZES.get(k, have.get(n, -1)) for n, k, _ in rows):
+            return rows
+        time.sleep(3)
+    good = [r for r in rows if r[0] in have and have[r[0]] == SIZES.get(r[1], have[r[0]])]
+    bad = [r for r in rows if r not in good]
+    if bad:
+        log(f"  Частина {B}: {len(bad)} файлів не дійшли до телефона повністю — повертаю в чергу.")
+        sh("rm -f " + " ".join(f"{CAM}/{n}" for n, _, _ in bad))
+        src = {k: p for k, p in ((r[1], PATHS.get(r[1])) for r in bad)}
+        RETRY.extend((k, src[k], SIZES.get(k, 0), o) for _, k, o in bad if src[k])
+    return good
 
 
 def fill_on():
@@ -927,7 +1198,7 @@ def wait_upload(B, size_sum, tx0, known_size=True, trust_ui=False, throttle=True
     if not phone_roomy():   # копіюємо завжди, лише коли на телефоні мало місця — чекаємо
         COPY_OK.clear()
     try:
-        nfiles = sum(1 for _ in open(os.path.join(STATE, f"batch_{B}.txt")))
+        nfiles = sum(1 for _ in rd(os.path.join(STATE, f"batch_{B}.txt")))
     except Exception:
         nfiles = 999
     if nfiles <= 30 and size_sum >= 1e9:
@@ -953,11 +1224,30 @@ def _wait_upload(B, size_sum, tx0, known_size=True, trust_ui=False, throttle=Tru
 WAIT_ABORT = [None]   # умова, за якої спільне очікування кількох частин треба перервати (знову увімкнули «Заповнити телефон»)
 
 
+SAVER_SENT = 0.03      # у «Storage saver» достатньо й такої частки, щоб повірити, що Google Фото взяв файли в роботу
+
+
+def saver_mode():
+    """Pixel 2–5: Google Фото стискає файли, тож надіслані байти не дорівнюють розміру частини."""
+    try:
+        import preflight
+        return preflight.saver_mode(STATE, sh("getprop ro.product.model", timeout=15).strip())
+    except Exception:
+        return False
+
+
+def saver_done(sent_mb, size_sum, idle, worked, complete):
+    """Кінець частини зі стисненням: 2 хв тиші, «Backup complete» і видно, що ці файли справді вивантажувались."""
+    return complete and idle >= 2 and (worked or sent_mb >= SAVER_SENT * size_sum / 1_000_000)
+
+
 def _wait_upload_inner(B, size_sum, tx0, known_size=True, trust_ui=False):
     prev, idle, minute = tx_bytes(), 0, 0
     acc = max(0, (prev or tx0) - tx0) if tx0 is not None else 0   # байти, накопичені поштучно (переживає скидання лічильника)
     sent = acc // 1_000_000
     ticks = 0
+    SAVER[0] = saver_mode()
+    worked = False         # Google Фото показував «Backing up N» для цієї частини
     while not stop.is_set():
         acc_min = acc
         for _ in range(6):           # заміри кожні 10 с — для живого прогресу на сторінці
@@ -1002,21 +1292,28 @@ def _wait_upload_inner(B, size_sum, tx0, known_size=True, trust_ui=False):
         sent = acc // 1_000_000
         idle = idle + 1 if rate < IDLE_RATE else 0
         log(f"  хв {minute}: швидкість {rate // 1000} КБ/с, надіслано {sent} / {size_sum // 1_000_000} МБ")
-        target = sent >= DONE_RATIO * size_sum / 1_000_000
+        target = acc >= DONE_RATIO * size_sum          # у байтах: частина з одного фото менша за 1 МБ
         if (known_size and target and idle >= IDLE_DONE_MIN) or (not known_size and idle >= 4):
             return sent, False
+        if SAVER[0] and known_size:
+            worked = worked or bool(UI.get("left"))
+            if saver_done(sent, size_sum, idle, worked, backup_complete()):
+                log(f"  Google Фото показує «Backup complete» (зі стисненням надіслано {sent} МБ із {size_sum // 1_000_000}) — частина готова.")
+                return sent, False
+            if UI.get("left") and idle < 60 and minute < MAX_WAIT_MIN:   # стискає відео на телефоні: мережа мовчить, але робота йде
+                continue
         # фоновий трафік телефона може не дати «тиші» — тоді віримо самому Google Фото
         if (target or not known_size or trust_ui) and minute >= 3 and backup_complete():
             log("  Google Фото показує «Backup complete».")
             return sent, False
         # майже все надіслано (≥85 %), 2 хв тиші і Google Фото пише «Backup complete» — частина готова.
         # Решта різниці — стиснення/дублікати, а не невивантажені файли: не чекаємо 7 хв і не пишемо в uncertain.
-        if known_size and sent >= 0.85 * size_sum / 1_000_000 and idle >= 2 and backup_complete():
+        if known_size and acc >= 0.85 * size_sum and idle >= 2 and backup_complete():
             log(f"  Надіслано {sent} з {size_sum // 1_000_000} МБ, Google Фото показує «Backup complete» — частина готова.")
             return sent, False
         # Google Фото сам рахує файли: «лишилось 0» і «Backup complete» після хоча б половини байтів —
         # частина готова (решту він не надсилав, бо такі файли вже є в хмарі, напр. з iPhone).
-        if known_size and UI.get("left") == 0 and sent >= 0.5 * size_sum / 1_000_000 and idle >= 2 and backup_complete():
+        if known_size and UI.get("left") == 0 and acc >= 0.5 * size_sum and idle >= 2 and backup_complete():
             log(f"  Google Фото: лишилось 0 файлів і «Backup complete» (надіслано {sent} з {size_sum // 1_000_000} МБ, "
                 f"решта вже була в хмарі) — частина готова.")
             return sent, False
@@ -1049,7 +1346,7 @@ def adopt_leftovers(abort_if=None):
     """Файли попереднього запуску, що лишились у DCIM/Camera: дочекатися їх і завершити.
     abort_if — якщо під час спільного очікування ця умова стала істинною, повертає "aborted" і нічого не прибирає."""
     purge_deleted(force=True)
-    names = [l.strip() for l in sh(f"ls {CAM}").splitlines() if l.strip().startswith("NAS_")]
+    names = camera_names_sure()
     if not names:
         return
     by_batch = {}
@@ -1062,7 +1359,7 @@ def adopt_leftovers(abort_if=None):
             bfile = os.path.join(STATE, f"batch_{B}.txt")
             m = {}
             if os.path.exists(bfile):
-                for l in open(bfile, encoding="utf-8"):
+                for l in rd(bfile):
                     p = l.rstrip("\n").split("\t")
                     if len(p) >= 2:
                         m[p[0]] = (p[0], p[1], p[2] if len(p) > 2 else "nas")
@@ -1097,14 +1394,14 @@ def adopt_leftovers(abort_if=None):
         rows = []
         if os.path.exists(bfile):
             m = {}
-            for l in open(bfile, encoding="utf-8"):
+            for l in rd(bfile):
                 p = l.rstrip("\n").split("\t")
                 if len(p) >= 2:
                     m[p[0]] = (p[0], p[1], p[2] if len(p) > 2 else "nas")
             rows = [m[n] for n in ns if n in m]
         # скільки вже надіслано для цієї частини до перезапуску (з журналу)
         prior, started = 0, False
-        for l in open(LOG, encoding="utf-8"):
+        for l in rd(LOG):
             if f"Частина {B}: скопійовано" in l:
                 started, prior = True, 0
             elif started:
@@ -1135,10 +1432,12 @@ def adopt_leftovers(abort_if=None):
 
 def main():
     global TOTAL
+    if not only_one():
+        log("Бекап уже працює в іншому процесі — цей завершую."); sys.exit(3)
     if not os.path.exists(WORK):
         log("Немає списку файлів — додайте папки і натисніть «Сканувати» в налаштуваннях"); sys.exit(1)
     work = []
-    for l in open(WORK, encoding="utf-8"):
+    for l in rd(WORK):
         p = l.rstrip("\n").split("\t")
         if len(p) >= 4 and p[2].isdigit():
             work.append((p[0], p[1], int(p[2]), p[3]))
@@ -1146,28 +1445,29 @@ def main():
                   os.path.join(STATE, "takeout.tsv")):
         if not os.path.exists(extra):
             continue
-        for l in open(extra, encoding="utf-8"):
+        for l in rd(extra):
             p = l.rstrip("\n").split("\t")
             if len(p) >= 4 and p[2].isdigit():
                 work.append((p[0], p[1], int(p[2]), p[3]))
     TOTAL = len(work)
-    SIZES.update({w[0]: w[2] for w in work})
+    SIZES.update({w[0]: w[2] for w in work}); PATHS.update({w[0]: w[1] for w in work})
     done = read_set(DONE)
     sk = os.path.join(STATE, "user_skipped.txt")   # файли, які користувач попросив не вивантажувати
-    skip_user = {l.split("\t")[0] for l in open(sk, encoding="utf-8")} if os.path.exists(sk) else set()
+    skip_user = {l.split("\t")[0] for l in rd(sk)} if os.path.exists(sk) else set()
     todo = [w for w in work if w[0] not in done and w[0] not in skip_user]
     # черга — по папках, у порядку шляхів; обрані на сторінці «Файли» папки йдуть першими (див. apply_priority)
     todo.sort(key=lambda w: w[1].lower())
     log(f"Старт. У списку роботи: {TOTAL} файлів, залишилось {len(todo)}.")
     wait_device()
+    phone_screen(True)
     photos_to_front()
     sh(f"rm -rf {STAGE}")   # недоготовані частини просто перекопіюються
     # файли, що вже лежать у Camera з минулого запуску, не копіюємо вдруге
-    on_phone = {l.strip() for l in sh(f"ls {CAM}").splitlines() if l.strip().startswith("NAS_")}
+    on_phone = set(camera_names_sure())
     if on_phone:
         keys = set()
         for bf in glob.glob(os.path.join(STATE, "batch_*.txt")):
-            for l in open(bf, encoding="utf-8"):
+            for l in rd(bf):
                 p = l.rstrip("\n").split("\t")
                 if len(p) >= 2 and p[0] in on_phone:
                     keys.add(p[1])
@@ -1181,7 +1481,7 @@ def main():
     filled = False   # на телефоні лежать частини, покладені в режимі «заповнити телефон»
     fill_at = [0.0]  # коли поклали останню таку частину
     fill_info = {}
-    left_names = [l.strip() for l in sh(f"ls {CAM}").splitlines() if l.strip().startswith("NAS_")] if fill_on() else []
+    left_names = camera_names_sure() if fill_on() else []
     if left_names:
         # перезапуск у режимі заповнення: те, що вже на телефоні, — частина заповнення; не чекаємо, заповнюємо далі
         bs = sorted({n.split("_")[1] for n in left_names})
@@ -1222,6 +1522,12 @@ def main():
             UPLOADING.set()
         elif not filled:
             UPLOADING.clear()
+        if QUEUE_EMPTY.is_set() and not filled and q.empty():
+            RESTING.set()
+            phone_screen(False)
+        else:
+            RESTING.clear()
+            phone_screen(True)
         try:
             item = q.get(timeout=30)
         except queue.Empty:
@@ -1260,10 +1566,12 @@ def main():
         if item is None:
             break
         B, bdir, rows, size_sum = item
+        RESTING.clear()
         wait_device()
+        phone_screen(True)   # є що вивантажувати
         if fill_on():
             COPY_OK.set()
-            sh(f"mv {bdir}/* {CAM}/ && rmdir {bdir}")
+            rows = to_camera(B, bdir, rows)
             log(f"Частина {B}: скопійовано {len(rows)} файлів, {size_sum // 1_000_000} МБ. "
                 f"Режим «Заповнити телефон» — не чекаю вивантаження, готую наступну (вільно {free_bytes() // 1_000_000_000} ГБ).")
             scan([f"{CAM}/{n}" for n, _, _ in rows])
@@ -1279,7 +1587,7 @@ def main():
             if adopt_leftovers(abort_if=fill_on) == "aborted":
                 log(f"Частина {B}: скопійовано {len(rows)} файлів, {size_sum // 1_000_000} МБ — кладу на телефон у режимі заповнення.")
                 # поки чекали, режим знову увімкнули — цю частину кладемо одразу, як у режимі заповнення
-                sh(f"mv {bdir}/* {CAM}/ && rmdir {bdir}")
+                rows = to_camera(B, bdir, rows)
                 scan([f"{CAM}/{n}" for n, _, _ in rows]); photos_to_front()
                 fill_info.update(last=int(B), files=fill_info["files"] + len(rows), size=fill_info["size"] + size_sum)
                 fill_at[0] = time.time(); fill_live()
@@ -1288,7 +1596,10 @@ def main():
         if not phone_roomy():
             COPY_OK.clear()   # мало місця на телефоні — не копіювати, поки частина вивантажується
         tx0 = tx_bytes() or 0
-        sh(f"mv {bdir}/* {CAM}/ && rmdir {bdir}")
+        rows = to_camera(B, bdir, rows)
+        if not rows:
+            continue
+        size_sum = sum(SIZES.get(k, 0) for _, k, _ in rows)
         log(f"Частина {B}: скопійовано {len(rows)} файлів, {size_sum // 1_000_000} МБ. Сканую...")
         scan([f"{CAM}/{n}" for n, _, _ in rows])
         photos_to_front()
@@ -1298,7 +1609,10 @@ def main():
     if filled:
         adopt_leftovers()
     left = len([w for w in work if w[0] not in read_set(DONE)])
-    log("Готово: усі файли оброблено." if left == 0 else f"Зупинено. Залишилось {left} файлів.")
+    phone_screen(False, quiet=True)
+    log("Готово: усі файли оброблено." if left == 0 else
+        f"Черга пройдена. Відкладено {left} файлів — спробую через 30 хв." if QUEUE_END.is_set() and not stop.is_set() else
+        f"Зупинено. Залишилось {left} файлів.")
 
 
 if __name__ == "__main__":
@@ -1312,4 +1626,5 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         stop.set()
+        phone_screen(False, quiet=True)      # повертаємо телефону його налаштування екрана
         log("Зупинено вручну (Ctrl-C). Наступний запуск продовжить з місця зупинки.")

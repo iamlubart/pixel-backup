@@ -30,6 +30,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
 .sub{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 .foot{margin-top:auto;display:flex;gap:10px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 .foot span b{color:var(--ink);font-weight:700}
+.idle .bar{display:none}.idle .pct{font-size:22px}
 </style></head><body><div class="w">
 <div class="top"><span class="pill" id="pill"><span class="dot"></span><span id="pillT">…</span></span>
 <button class="exp" id="exp" title="Повне вікно"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></button></div>
@@ -48,18 +49,19 @@ async function tick(){
     const s=await (await fetch('/api/status',{cache:'no-store'})).json();
     const ph=s.phone||{},c=s.current||{},L=c.live,st=s.stage||{};
     let pill='Зупинено',cls='';
-    if(s.finished){pill='Готово';cls='on';}
+    const idle=!!s.finished;document.body.classList.toggle('idle',idle);
+    if(idle&&(s.running||!s.phone_sync)){pill=s.running?'Чекає нового':'Готово';cls='on';}
     else if(s.running&&ph.connected===false){pill='Немає телефона';cls='warn';}
-    else if(s.running){pill='Працює';cls='on';}
+    else if(s.running){pill=s.kind==='regular'?'Нове з телефона':'Працює';cls='on';}
     $('pill').className='pill '+cls;$('pillT').textContent=pill;
     const live=L&&s.running?Math.min(L.sent||0,L.size||0):0;
     const p=s.total_bytes?(s.done_bytes+live)/s.total_bytes*100:0;
-    $('pct').textContent=p.toFixed(1).replace('.',',')+'%';$('bar').style.width=p+'%';
+    $('pct').textContent=idle?'Усе в Google Фото':p.toFixed(1).replace('.',',')+'%';$('bar').style.width=p+'%';
     $('eta').textContent=s.running&&s.eta?dur(s.eta):'';
     const up=s.running&&L&&(L.rate||0)>5e4;
     const r=c.recent||[],fromPh=s.running&&r.length&&r.filter(x=>/^(\.\/)?@(iphone|android)\//.test(x.key||'')).length>=r.length/2;
     const who=fromPh?(/@iphone/.test(r[0].key)?'iPhone':'Android')+' → Google Фото':'Google Фото';
-    $('upR').textContent=!s.running?'':up?`${who} · ${(L.rate/1e6).toFixed(1).replace('.',',')} МБ/с`:`${who} · чекає`;
+    $('upR').textContent=idle?(s.running&&s.phone_sync?s.phone_sync.text:''):!s.running?'':up?`${who} · ${(L.rate/1e6).toFixed(1).replace('.',',')} МБ/с`:`${who} · чекає`;
     $('cnt').textContent=s.running&&s.eta?'до кінця':'';
   }catch(e){$('pillT').textContent='Немає зв’язку';$('pill').className='pill warn';}
 }

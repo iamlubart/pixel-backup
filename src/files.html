@@ -140,7 +140,7 @@ td.act button.rm:hover{color:var(--bad)!important}td.act button.rm.back:hover{co
 .mlist label{display:flex;gap:8px;align-items:flex-start;background:var(--track);border-radius:10px;padding:8px 10px;cursor:pointer;font-size:13px;line-height:1.35}
 .mlist input{margin-top:2px;accent-color:var(--accent)}.mlist small{display:block;color:var(--ink2);font-size:11.5px}
 #smsg:empty{display:none}#smsg{margin:-8px 0 16px}
-</style></head><body><div class="wrap">
+.phx{font:inherit;font-size:12px;color:var(--ink2,inherit);background:none;border:0;padding:4px 6px;cursor:pointer;text-decoration:underline;opacity:.8}.phx:hover{opacity:1}</style></head><body><div class="wrap">
 <header><img src="/assets/logo.png" alt=""><h1>Pixel <em>Backup</em></h1><nav class="nav"><a href="/">Прогрес</a><a href="/files" class="cur">Файли</a><a href="/setup">Налаштування</a></nav></header>
 
 <div class="sum">
@@ -164,6 +164,10 @@ td.act button.rm:hover{color:var(--bad)!important}td.act button.rm.back:hover{co
 .seg{display:inline-flex;background:var(--track);border-radius:9px;padding:2px}
 .seg button{border:0;background:none;padding:5px 14px;border-radius:7px;font-weight:700;color:var(--muted);box-shadow:none}
 .seg button.sel{background:var(--card);color:var(--ink)}
+.plist{margin:12px 0 0;border-top:1px solid var(--line)}
+.plist label{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.plist input{accent-color:var(--accent);width:17px;height:17px;margin:0}.plist b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plist em{font-style:normal;font-size:12px;color:var(--muted);text-align:right}.plist em.w{color:var(--warn)}.plist small{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--muted);margin-top:-6px}.plist small.w{color:var(--warn)}.plist .none{padding:12px 0;color:var(--muted);font-size:13px}
 .pstat{margin:12px 0 0}.pbar{height:5px;border-radius:99px;background:var(--track);overflow:hidden;margin-bottom:8px}
 .pbar i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .6s}
 #phMsg{font-weight:700}.phsum{color:var(--muted);font-size:12px;margin-top:6px;line-height:1.5}
@@ -171,32 +175,31 @@ td.act button.rm:hover{color:var(--bad)!important}td.act button.rm.back:hover{co
 #phOpts .wf{margin-top:10px}
 </style>
 <div class="card" id="iphCard">
-  <div class="phead"><div class="label" style="margin:0">Фото з телефона</div>
-    <div class="seg" id="phSeg"><button data-k="iphone">iPhone</button><button data-k="android">Android</button></div></div>
-  <div id="iphNo"><p class="muted" style="margin:0 0 10px">Програма може сама забирати нові фото й відео з iPhone — по Wi‑Fi, без вашої участі — і ставити їх у чергу на Google Фото.</p>
-    <div class="row"><button title="Завантажує і встановлює компонент для роботи з iPhone (pymobiledevice3, близько 30 МБ)." onclick="spost('/api/iphone/install')" id="iphInst">Увімкнути підтримку iPhone</button><span class="muted" id="iphInstMsg"></span></div></div>
-  
+  <div class="phead"><div class="label" style="margin:0">Фото з телефона</div></div>
   <div id="phMain">
-    <label class="wf" style="margin-top:0"><input type="checkbox" id="phOn"><span class="tg"></span><span><b>Забирати нові фото автоматично</b><br><span class="muted">Кожні 30 хв. На телефоні нічого не змінюється.</span></span></label>
+    <label class="wf" style="margin-top:0"><input type="checkbox" id="phOn"><span class="tg"></span><span><b>Забирати нові фото автоматично</b></span></label>
+    <div class="plist" id="phList"></div>
+    <div id="iphNo" class="row" style="margin-top:10px"><button title="Завантажує і встановлює компонент для роботи з iPhone (pymobiledevice3, близько 30 МБ)." onclick="spost('/api/iphone/install')" id="iphInst">Увімкнути підтримку iPhone</button><span class="muted" id="iphInstMsg"></span></div>
     <div class="pstat" id="phStat"><div class="pbar" id="phBarW"><i id="phBar"></i></div><div id="phMsg"></div><div class="phsum" id="phSum"></div></div>
-    <div class="row" id="phBtns" style="margin-top:12px"><button id="phSync" title="Одразу перевіряє телефон і копіює нові файли.">Перевірити зараз</button><button id="phRe" style="display:none" title="Обриває поточне копіювання і починає знову.">Перезапустити</button></div>
+    <div class="row" id="phBtns" style="margin-top:12px"><button id="phFind" title="Шукає телефони, підключені кабелем або видимі в мережі Wi‑Fi.">Знайти телефони</button><button id="phSync" title="Одразу перевіряє телефон і копіює нові файли.">Перевірити зараз</button><button id="phRe" style="display:none" title="Обриває поточне копіювання і починає знову.">Перезапустити</button></div>
+    <details id="phWork"><summary>Як це працює</summary><p class="muted" style="margin:8px 0 0;font-size:13px;line-height:1.45">Поставте галочки біля телефонів, які треба бекапити. Раз на 30 хв програма по черзі копіює з них нові фото й відео. Вони вивантажуються в Google Фото першими, раніше за файли з дисків. З телефона нічого не видаляється.</p></details>
     <details id="phOpts"><summary>Налаштування</summary>
       <label class="wf"><input type="checkbox" id="phLive"><span class="tg"></span><span><b>Без відео живих фото</b><br><span class="muted">Фото бекапиться завжди, коротке відео до нього — ні.</span></span></label>
       <label class="wf"><input type="checkbox" id="phDups"><span class="tg"></span><span><b>Пропускати те, що вже є в бекапі</b><br><span class="muted">Та сама назва і розмір уже є у ваших папках.</span></span></label>
-      <div id="phMonthsW"><p class="muted" style="margin:12px 0 6px">Місяці: зніміть позначку, щоб не бекапити.</p>
+      <div id="phMonthsW"><p class="muted" style="margin:12px 0 6px">Місяці на iPhone: зніміть позначку, щоб не бекапити.</p>
       <div class="mlist" id="iphMonths"></div>
       <div class="row" style="margin-top:10px"><button title="Зберігає в «Завантаження» текстовий файл з усіма фото й відео з iPhone: місяць, розмір і що з кожним файлом." onclick="spost('/api/iphone/export')">Зберегти список файлів iPhone</button><span class="muted">з позначкою, що з кожним файлом</span></div>
     </div>
     </details>
-    <details><summary>Як підготувати телефон</summary><div id="howI"><ol class="check">
+    <details><summary>Як підготувати телефон</summary><div id="howI"><b>iPhone</b><ol class="check">
       <li>Один раз підключіть iPhone кабелем до Mac і на iPhone натисніть «Довіряти».</li>
       <li>У Finder виберіть iPhone і ввімкніть «Показувати цей iPhone, коли він у мережі Wi‑Fi». Далі кабель не потрібен.</li>
       <li>iPhone і Mac мають бути в одній мережі Wi‑Fi. Найнадійніше — коли iPhone на зарядці.</li>
       <li>Якщо у «Фото iCloud» увімкнено «Оптимізувати сховище», частина оригіналів лежить лише в iCloud — їх програма з iPhone не забере.</li>
-    </ol></div><div id="howA"><ol class="check">
+    </ol></div><div id="howA" style="margin-top:12px"><b>Android</b><ol class="check">
     <li>На телефоні: Налаштування → Про телефон → 7 разів натисніть «Номер збірки».</li>
     <li>У «Параметрах розробника» ввімкніть «Налагодження USB».</li>
-    <li>Підключіть телефон кабелем до Mac і дозвольте налагодження для цього комп’ютера.</li>
+    <li>Підключіть телефон кабелем до Mac і дозвольте налагодження для цього комп’ютера. Нові фото з Android програма забирає, поки він на кабелі.</li>
   </ol></div></details>
   </div>
 </div>
@@ -216,7 +219,9 @@ td.act button.rm:hover{color:var(--bad)!important}td.act button.rm.back:hover{co
     <button title="Зберігає в «Завантаження» текстовий список файлів, які ще не вивантажено." id="expBtn">Зберегти список невивантаженого</button>
   </div>
   <div id="fBody" hidden>
-  <div class="row" style="margin:14px 0 8px"><div class="tabs" id="tabs"><button title="Показати файли, які ще не вивантажено в Google Фото." data-w="todo" class="sel">Не вивантажено</button><button title="Показати файли, які вже вивантажено в Google Фото." data-w="done">Вивантажено</button><button title="Показати всі файли зі списку бекапу." data-w="all">Усі</button></div></div>
+  <div class="row" style="margin:14px 0 8px"><div class="tabs" id="tabs"><button title="Показати файли, які ще не вивантажено в Google Фото." data-w="todo" class="sel">Не вивантажено</button><button title="Показати файли, які вже вивантажено в Google Фото." data-w="done">Вивантажено</button><button title="Файли, для яких Google Фото не підтвердив передавання." data-w="unsure">Без підтвердження</button><button title="Показати всі файли зі списку бекапу." data-w="all">Усі</button></div></div>
+  <div id="unBox" hidden style="margin:4px 0 12px"><div class="muted" style="max-width:820px;line-height:1.5">Google Фото показав «Backup complete», але передав менше даних, ніж важать ці файли. Найчастіше це означає, що такі самі фото вже були в хмарі. Перш ніж видаляти оригінали, відкрийте кілька з них у Google Фото. Найновіші — вгорі.</div>
+  <div class="row" style="margin-top:10px"><button id="unExp" title="Зберігає цей список у «Завантаження».">Зберегти список</button><button id="unOk" title="Прибирає позначку з усіх цих файлів. Самі файли не змінюються.">Я перевірив усі</button></div></div>
   <table class="fl"><tbody id="files"></tbody></table>
   <div class="pager" id="pager"><button id="pPrev" title="Попередні">‹</button><input type="range" id="pRange" min="0" max="0" value="0"><button id="pNext" title="Наступні">›</button><span class="muted" id="pInfo"></span></div>
   </div>
@@ -244,7 +249,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const N=n=>Number(n).toLocaleString('uk-UA');
 const B=b=>b>=1e12?(b/1e12).toFixed(2)+' ТБ':b>=1e9?(b/1e9).toFixed(1)+' ГБ':b>=1e6?(b/1e6).toFixed(0)+' МБ':(b?Math.max(1,Math.round(b/1e3)):0)+' КБ';
-const ST={todo:'не вивантажено',work:'на телефоні',done:'вивантажено',unsure:'вивантажено (дублікат)',skip:'пропущено'};
+const ST={todo:'не вивантажено',work:'на телефоні',done:'вивантажено',unsure:'без підтвердження',skip:'пропущено'};
 let cur=null,which='todo',off=0,prio=[],PHF=false,SHOWDONE=false;
 // додані папки: показуємо назву папки (повний шлях — у підказці); повністю вивантажені ховаємо
 let SRCLEFT={};
@@ -260,14 +265,14 @@ async function load(path){
   const q=path?'?path='+encodeURIComponent(path):'';const t=await api('/api/files/tree'+q);
   SRCLEFT=t.src_left||{};renderSrc();
   cur=t.path;prio=(t.priority||[]).filter(p=>p!=='@photos');PHF=(t.priority||[]).includes('@photos');
-  $('phFirst').className=PHF?'on':'';const T=t.total||t.stat;
-  $('sDone').textContent=pct(T.done_bytes,T.bytes)+'%';$('sDoneS').textContent=`${N(T.done)} файлів · ${B(T.done_bytes)}`;
-  $('sTodo').textContent=N(T.files-T.done-T.skip);{const k=t.left_kinds;$('sTodoS').textContent=k?(k.photo?`${N(k.photo)} фото · `:'усі фото вивантажено · ')+`${N(k.video+(k.live||0))} відео · ${B(T.bytes-T.done_bytes)}`:`файлів · ${B(T.bytes-T.done_bytes)}`;}
+  $('phFirst').className=PHF?'on':'';const T=Object.assign({},t.total||t.stat);T.files-=T.skip;T.bytes-=T.skip_bytes||0;   // пропущене на прохання користувача не рахуємо
+  $('sDone').textContent=pct(T.done_bytes,T.bytes)+'%';$('sDoneS').innerHTML=`${N(T.done)} файлів · ${B(T.done_bytes)}`+(t.unsure?`<br><button id="unGo" class="dtog2" style="color:var(--warn);padding:4px 0;font-size:13px" title="Показати ці файли"><span>Без підтвердження:</span> ${N(t.unsure)} ›</button>`:'');
+  $('sTodo').textContent=N(T.files-T.done);{const k=t.left_kinds;$('sTodoS').textContent=k?(k.photo?`${N(k.photo)} фото · `:'усі фото вивантажено · ')+`${N(k.video+(k.live||0))} відео · ${B(T.bytes-T.done_bytes)}`:`файлів · ${B(T.bytes-T.done_bytes)}`;}
   $('sAll').textContent=N(T.files);$('sAllS').textContent=`файлів · ${B(T.bytes)}`;
   {const cr=(t.crumbs||[]).map(c=>c.path==='/'?{name:'Усі папки',path:''}:c),top=cr.length<=1;
    $('crumbs').innerHTML=top?'':cr.slice(1).map((c,i,a)=>i==a.length-1?`<b>${esc(c.name)}</b>`:`<a data-p="${esc(c.path)}">${esc(c.name)}</a><span>›</span>`).join('');
    $('allDirs').style.display=top?'none':'';}
-  const row=(name,p,s,isDir,off)=>{const left=s.files-s.done-s.skip,on=prio.includes(p),pc=pct(s.done_bytes,s.bytes);
+  const row=(name,p,s,isDir,off)=>{const left=s.files-s.done-s.skip,on=prio.includes(p),pc=pct(s.done_bytes,s.bytes-(s.skip_bytes||0));
     return `<tr class="${isDir?'d':''}"><td class="n" ${isDir?`data-p="${esc(p)}"`:''} title="${esc(p||'')}"><span class="ic">${isDir?'▸':'·'}</span><span translate="no">${esc(name)}</span></td>
     <td class="hide-s"><div class="bar ${pc<100?'part':''}"><i style="width:${Math.max(pc,left?1:0)}%"></i></div></td>
     <td class="num"><b>${N(s.done)}</b> з ${N(s.files)}</td><td class="num hide-s">${B(s.bytes)}</td>
@@ -286,16 +291,16 @@ async function load(path){
 }
 const PG=10;let total=0;
 async function files(){
-  const r=await api(`/api/files/list?path=${encodeURIComponent(cur)}&which=${which}&offset=${off}&limit=${PG}`);
+  const r=await api(`/api/files/list?path=${encodeURIComponent(which=='unsure'?'/':cur)}&which=${which}&offset=${off}&limit=${PG}`);
   total=r.total;
-  $('fSum').textContent=r.total?`${N(r.total)} ${which=='todo'?'не вивантажено':which=='done'?'вивантажено':'файлів'} · ${B(r.bytes)}`:(which=='todo'?'Усе з цієї папки вже вивантажено.':'Файлів немає.');
+  $('fSum').textContent=r.total?`${N(r.total)} ${which=='todo'?'не вивантажено':which=='done'?'вивантажено':which=='unsure'?'без підтвердження':'файлів'} · ${B(r.bytes)}`:(which=='todo'?'Усе з цієї папки вже вивантажено.':'Файлів немає.');
   $('files').innerHTML=r.items.map(f=>`<tr><td class="fn" translate="no" title="${esc(f.rel)}">${esc(f.name)}</td><td class="p hide-s" translate="no" title="${esc(f.rel)}">${esc(f.rel.slice(0,Math.max(0,f.rel.lastIndexOf('/'))))}</td><td class="num">${B(f.size)}</td><td style="text-align:right">${which=='todo'&&f.status=='todo'?'':`<span class="tag ${f.status}">${ST[f.status]||f.status}</span>`}</td></tr>`).join('');
   const pages=Math.max(1,Math.ceil(total/PG)),pg=Math.floor(off/PG);
   $('pager').style.display=total>PG?'':'none';
   $('pRange').max=pages-1;$('pRange').value=pg;
   $('pPrev').disabled=pg<=0;$('pNext').disabled=pg>=pages-1;
   $('pInfo').textContent=`${N(off+1)}–${N(Math.min(off+PG,total))} з ${N(total)}`;
-  $('expBtn').style.display=which=='todo'&&r.total?'':'none';
+  $('expBtn').style.display=which=='todo'&&r.total?'':'none';$('unBox').hidden=!(which=='unsure'&&r.total);
 }
 let PBUSY=false;
 document.addEventListener('click',async e=>{
@@ -312,6 +317,12 @@ document.addEventListener('click',async e=>{
   const d=e.target.closest('[data-p]');if(d){load(d.dataset.p||null);return;}
   const tb=e.target.closest('#tabs button');if(tb){which=tb.dataset.w;[...$('tabs').children].forEach(b=>b.classList.toggle('sel',b==tb));off=0;files();}
 });
+function showUnsure(){if($('fBody').hidden)$('fTog').click();$('tabs').querySelector('[data-w=unsure]').click();$('fCard').scrollIntoView({behavior:'smooth'});}
+document.addEventListener('click',e=>{if(e.target.closest('#unGo'))showUnsure();});
+if(location.hash=='#unsure')setTimeout(showUnsure,600);
+$('unExp').onclick=async()=>{const r=await api('/api/files/export',{path:'/',which:'unsure'});$('expMsg').textContent=r.ok?`Збережено ${N(r.count)} шляхів у «Завантаження»: ${r.name}`:('Не вдалося: '+(r.msg||''));};
+let unT;$('unOk').onclick=async()=>{const b=$('unOk');if(!unT){b.textContent='Точно? Натисніть ще раз';unT=setTimeout(()=>{unT=0;b.textContent='Я перевірив усі';},5000);return;}
+  clearTimeout(unT);unT=0;b.textContent='Я перевірив усі';await api('/api/files/confirm',{});load(cur);};
 $('pPrev').onclick=()=>{off=Math.max(0,off-PG);files();};
 $('pNext').onclick=()=>{off=Math.min((Math.ceil(total/PG)-1)*PG,off+PG);files();};
 let rT;$('pRange').oninput=e=>{off=+e.target.value*PG;$('pInfo').textContent=`${N(off+1)}–${N(Math.min(off+PG,total))} з ${N(total)}`;clearTimeout(rT);rT=setTimeout(files,150);};
@@ -365,44 +376,53 @@ const MN=['січ','лют','бер','кві','тра','чер','лип','сер
 async function spost(p,d){$('smsg').textContent='';try{const r=await(await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})})).json();
   if(r.msg)$('smsg').innerHTML=`<span class="${r.ok?'good':'bad'}">${esc(r.msg)}</span>`;}catch(e){} stick();}
 async function stick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup')).json()}catch(e){return}try{localStorage.setItem('pbSetup',JSON.stringify(s))}catch(e){}}
-  {const K=s.phone_kind||'iphone',I=s.iphone||{},A=s.android||{},x=K==='iphone'?I:A;
-   document.querySelectorAll('#phSeg button').forEach(b=>b.classList.toggle('sel',b.dataset.k===K));
-   const need=K==='iphone'&&!I.available;
-   $('iphNo').style.display=need?'':'none';$('phMain').style.display=need?'none':'';
-   $('iphInst').disabled=!!I.installing;$('iphInstMsg').textContent=I.available?'':(I.msg||'');
-   $('howI').style.display=K==='iphone'?'':'none';$('howA').style.display=K==='iphone'?'none':'';$('phMonthsW').style.display=K==='iphone'?'':'none';
-   if(document.activeElement!==$('phOn'))$('phOn').checked=!!x.on;
+  {const I=s.iphone||{},A=s.android||{},P=s.phones||[],ps=s.phone_sync||{},on=!!s.phones_on;
+   $('iphNo').style.display=I.available?'none':'';$('iphInst').disabled=!!I.installing;$('iphInstMsg').textContent=I.available?'':(I.msg||'');
+   if(document.activeElement!==$('phOn'))$('phOn').checked=on;
    if(document.activeElement!==$('phLive'))$('phLive').checked=I.skip_live!==false;
    if(document.activeElement!==$('srcLive'))$('srcLive').checked=I.skip_live!==false;
-   if(document.activeElement!==$('phDups'))$('phDups').checked=x.skip_dups!==false;
-   const nm=K==='iphone'?'iPhone':(x.device||'Android'),GB=b=>(b/1e9).toFixed(1).replace('.',',')+' ГБ';
-   const busyB=x.busy&&x.bytes;$('phBarW').style.display=busyB?'':'none';
-   if(busyB)$('phBar').style.width=Math.min(100,(x.copied||0)/x.bytes*100)+'%';
-   const stuck=x.busy&&x.progress_at&&(Date.now()/1000-x.progress_at)>90;
-   let m=!x.on?'Вимкнено':busyB?`Копіюю з ${nm}: ${GB(x.copied||0)} з ${GB(x.bytes)}`:x.busy?(x.msg||'Перевіряю…'):x.failed?(x.msg||'Немає зв’язку'):x.at?`Усе скопійовано · перевірено о ${new Date(x.at*1000).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'})}`:'Чекає першої перевірки';
-   if(stuck)m=`Від телефона нічого не надходить ${Math.round((Date.now()/1000-x.progress_at)/60)} хв — натисніть «Перезапустити».`;
-   $('phMsg').textContent=m;$('phMsg').style.fontWeight=x.failed?'400':'';
-   const c=x.counts||{},tot=K==='iphone'?Object.values(c).reduce((a,b)=>a+b,0):x.files;
-   const ps=s.phone_sync||{};
-   $('phSum').textContent=x.on&&tot?[`на телефоні ${Number(tot).toLocaleString('uk-UA')}`,c.copied?`скопійовано ${c.copied}`:'',c.dup?`уже в бекапі ${c.dup}`:'',c.live?`живих відео пропущено ${c.live}`:'',ps.waiting?`чекають у черзі ${ps.waiting}`:''].filter(Boolean).join(' · '):'';
-   $('phBtns').style.display=x.on?'':'none';$('phSync').disabled=!!x.busy;
-   $('phRe').style.display=x.busy||x.failed?'':'none';$('phRe').className=stuck?'warnb':'';
-   if(K==='iphone'&&!$('iphMonths').contains(document.activeElement)){
+   if(document.activeElement!==$('phDups'))$('phDups').checked=I.skip_dups!==false&&A.skip_dups!==false;
+   const GB=b=>(b/1e9).toFixed(1).replace('.',',')+' ГБ',hm=t=>new Date(t*1000).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'});
+   const state=x=>{const l=x.link==='usb'?'кабель':x.link==='wifi'?'Wi‑Fi':'';
+     if(x.trusted===false)return [x.kind==='iphone'?'натисніть «Довіряти» на iPhone':'дозвольте налагодження на телефоні',1];
+     if(x.on&&on){if(x.busy)return [x.need_b?`копіюю ${GB(x.done_b||0)} з ${GB(x.need_b)}`:'перевіряю…'];
+       if(x.warn)return [x.warn,1];if(x.failed)return ['немає зв’язку'+(x.ok_at?` · оновлено ${hm(x.ok_at)}`:''),1];
+       if(x.ok_at)return [(l?l+' · ':'')+`оновлено ${hm(x.ok_at)}`];return [l||'чекає першої перевірки'];}
+     return [l||(x.probed?'зараз не видно':'')];};
+   const lib=L=>{if(!L||!L.total)return '';const n=L.photo+L.video;
+     return n?`<small class="w"><span>Лише в iCloud, у бекап не потраплять:</span> ${N(n)} <span>з</span> ${N(L.total)} · ${N(L.photo)} <span>фото</span>, ${N(L.video)} <span>відео</span>. <span>Щоб забрати їх, на iPhone відкрийте Параметри → ваше ім’я → iCloud → Фото й виберіть «Завантажувати й зберігати оригінали».</span></small>`
+       :`<small><span>Усі оригінали є на iPhone:</span> ${N(L.total)}</small>`;};
+   const h=P.map(x=>{const [t,w]=state(x);return `<label><input type="checkbox" data-k="${x.kind}" data-id="${esc(x.id)}" ${x.on?'checked':''}><b translate="no">${esc(x.title)}</b><em class="${w?'w':''}">${esc(t)}</em>${!x.on&&!x.link?`<button type="button" class="phx" data-hide="${esc(x.id)}" title="Цього телефона вже немає — прибрати зі списку">Прибрати</button>`:''}${lib(x.lib)}</label>`}).join('')
+     ||'<div class="none">Підключіть iPhone або Android кабелем і натисніть «Знайти телефони».</div>';
+   if($('phList')._h!==h){$('phList')._h=h;$('phList').innerHTML=h;}
+   const act=P.find(x=>x.busy&&x.on),x=act?(act.kind==='iphone'?I:A):{},busyB=act&&act.need_b;
+   $('phBarW').style.display=busyB?'':'none';if(busyB)$('phBar').style.width=Math.min(100,(act.done_b||0)/act.need_b*100)+'%';
+   const stuck=act&&x.progress_at&&(Date.now()/1000-x.progress_at)>90;
+   $('phMsg').textContent=stuck?`Від телефона нічого не надходить ${Math.round((Date.now()/1000-x.progress_at)/60)} хв — натисніть «Перезапустити».`:'';
+   $('phSum').textContent=on&&ps.waiting?`чекають у черзі ${ps.waiting}`:'';$('phSum').style.display=on&&ps.waiting?'':'none';
+   $('phStat').style.display=busyB||stuck||(on&&ps.waiting)?'':'none';
+   $('phSync').style.display=on?'':'none';$('phSync').disabled=!!act;
+   $('phRe').style.display=act||P.some(x=>x.on&&x.failed)?'':'none';$('phRe').className=stuck?'warnb':'';
+   $('phMonthsW').style.display=(I.months||[]).length?'':'none';
+   if(!$('iphMonths').contains(document.activeElement)){
     $('iphMonths').innerHTML=(I.months||[]).map(m=>{const [y,mm]=m.month.split('-');const n2=MN[+mm-1]?MN[+mm-1]+' '+y:m.month;
-      return `<label><input type="checkbox" data-m="${m.month}" ${m.off_month?'':'checked'}><span><b>${n2}</b> · ${m.n} файлів · ${(m.bytes/1e9).toFixed(1)} ГБ</span></label>`}).join('')||'<span class="muted">З’явиться після першої перевірки.</span>';}
-   window.PHK=K;}
+      return `<label><input type="checkbox" data-m="${m.month}" ${m.off_month?'':'checked'}><span><b>${n2}</b> · ${m.n} файлів · ${(m.bytes/1e9).toFixed(1)} ГБ</span></label>`}).join('');}
+  }
   window.LASTSRC=s.sources;renderSrc();
   const sc=s.scan;$('scanBtn').disabled=sc.busy||!s.sources.length||s.running;
   $('scanMsg').textContent=sc.busy?`Сканую… ${sc.files} файлів`:sc.at?`${sc.msg} Фото ${sc.photos}, відео ${sc.videos}, ${gb(sc.bytes)}.`:(s.work?'Список файлів готовий.':sc.msg||'');
 }
 try{const pl=localStorage.getItem('pbSetup');if(pl)stick(JSON.parse(pl)).catch(()=>{});}catch(e){}
 stick();setInterval(stick,3000);
-$('phSeg').onclick=e=>{const b=e.target.closest('button[data-k]');if(b)spost('/api/phone',{kind:b.dataset.k});};
-$('phOn').onchange=e=>spost('/api/'+(window.PHK||'iphone'),{on:e.target.checked});
+async function phProbe(){$('phFind').disabled=true;try{await fetch('/api/phones/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch(e){}$('phFind').disabled=false;stick();}
+phProbe();setInterval(()=>{if(!document.hidden)phProbe()},30000);$('phFind').onclick=phProbe;
+$('phOn').onchange=e=>{e.target.blur();spost('/api/phones',{on:e.target.checked});};
+$('phList').onclick=e=>{const b=e.target.closest('button[data-hide]');if(b){e.preventDefault();$('phList')._h=null;spost('/api/phones',{hide:b.dataset.hide});}};
+$('phList').onchange=e=>{const c=e.target.closest('input[data-id]');if(c){$('phList')._h=null;spost('/api/phones',{kind:c.dataset.k,id:c.dataset.id,on:c.checked});}};
 $('phLive').onchange=e=>{$('srcLive').checked=e.target.checked;spost('/api/iphone',{skip_live:e.target.checked});};
 $('srcLive').onchange=e=>{$('phLive').checked=e.target.checked;spost('/api/iphone',{skip_live:e.target.checked});};
-$('phDups').onchange=e=>spost('/api/'+(window.PHK||'iphone'),{skip_dups:e.target.checked});
-$('phSync').onclick=()=>spost('/api/'+(window.PHK||'iphone')+'/sync');
-$('phRe').onclick=()=>spost('/api/'+(window.PHK||'iphone')+'/restart');
+$('phDups').onchange=e=>spost('/api/phones/dups',{on:e.target.checked});
+$('phSync').onclick=()=>spost('/api/phones/sync');
+$('phRe').onclick=()=>spost('/api/phones/restart');
 $('iphMonths').onchange=e=>{const c=e.target.closest('input[data-m]');if(c)spost('/api/iphone',{month:c.dataset.m,include:c.checked});};
 </script></body></html>

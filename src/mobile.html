@@ -49,6 +49,7 @@ h1{font-size:34px;font-weight:700;letter-spacing:.01em}
 @keyframes halo{from{transform:scale(1);opacity:.35}to{transform:scale(3.2);opacity:0}}
 .ticker{font-variant-numeric:tabular-nums}
 .foot{text-align:center;color:var(--ink2);font-size:13px}
+.idle .hero .bar,.idle .spark,.idle #spT,.idle #rt,.idle .act{display:none}.idle .pct{font-size:30px}
 </style><script>let ACT=null,RUN=false;
 function tickRt(){if(!ACT)return;let t=Math.floor(ACT.sec+(RUN?Math.min(Math.max(0,Date.now()/1000-ACT.last),600):0));const d=Math.floor(t/86400),h=Math.floor(t%86400/3600),m=Math.floor(t%3600/60),p=n=>String(n).padStart(2,'0');const e=document.getElementById('rt');if(e)e.textContent=d?` · ${d} д ${h} год`:` · ${p(h)}:${p(m)}`;}
 setInterval(tickRt,1000);</script></head><body><div class="wrap">
@@ -64,10 +65,11 @@ setInterval(tickRt,1000);</script></head><body><div class="wrap">
 </div>
 <div class="gl">Зараз</div>
 <div class="list">
-  <div class="row"><span id="nowT">Google Фото</span><span class="v" id="nowV">—</span></div>
-  <div class="row"><span>На телефоні</span><span class="v" id="onph">—</span></div>
-  <div class="row"><span>Частина</span><span class="mini"><b id="partB" style="width:0"></b></span><span class="v" id="partV">—</span></div>
-  <div class="row"><span>До кінця бекапу</span><span class="v" id="eta">—</span></div>
+  <div class="row act"><span id="nowT">Google Фото</span><span class="v" id="nowV">—</span></div>
+  <div class="row act"><span>На телефоні</span><span class="v" id="onph">—</span></div>
+  <div class="row act"><span>Частина</span><span class="mini"><b id="partB" style="width:0"></b></span><span class="v" id="partV">—</span></div>
+  <div class="row act"><span>До кінця бекапу</span><span class="v" id="eta">—</span></div>
+  <div class="row" id="lastRow" style="display:none"><span>Останній бекап</span><span class="v" id="lastV"></span></div>
   <div class="row" id="phRow" style="display:none"><span id="phK">iPhone</span><span class="v" id="phV">—</span></div>
 </div>
 <div class="gl">Телефон</div>
@@ -84,7 +86,7 @@ const nf=n=>new Intl.NumberFormat('uk-UA').format(n);
 const gb=b=>(b>=1e12?(b/1e12).toFixed(2)+' ТБ':(b/1e9).toFixed(1)+' ГБ').replace('.',',');
 const dur=s=>{s=Math.max(0,s|0);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
   return d?`${d} д ${h} год`:h?`${h} год ${m} хв`:`${m} хв`;};
-let last=0,S=null,disp=null,dispPart=0;
+let SID,last=0,S=null,disp=null,dispPart=0;
 const pts=[];   // швидкість, КБ/с — для живого графіка
 function draw(){
   const v=pts.slice(-60);if(v.length<2){requestAnimationFrame(draw);return;}
@@ -104,6 +106,8 @@ function frame(){
     }
     if(disp==null||target<disp-5e8)disp=target; else disp+=(Math.max(target,disp)-disp)*0.08;
     dispPart+=(part-dispPart)*0.08;
+    if(S.since!==SID){SID=S.since;disp=null;dispPart=0;}
+    if(S.finished){const c=S.cloud||{files:S.done,bytes:S.done_bytes},t='Усе в Google Фото',u=`${nf(c.files)} файлів · ${gb(c.bytes)}`;if($('pct').textContent!==t)$('pct').textContent=t;if($('sub').textContent!==u)$('sub').textContent=u;requestAnimationFrame(frame);return;}
     const p=S.total_bytes?disp/S.total_bytes*100:0,[a,b]=p.toFixed(3).split('.');
     $('pct').innerHTML=`${a}<span class="dec">,${b}</span><small>%</small>`;
     $('bar').style.width=p+'%';
@@ -114,7 +118,7 @@ function frame(){
 }
 async function tick(){
   try{
-    const s=await (await fetch('/api/status',{cache:'no-store'})).json();last=Date.now();S=s;
+    const s=await (await fetch('/api/status',{cache:'no-store'})).json();last=Date.now();if(S&&S.since!==s.since)pts.length=0;S=s;
     if(!pts.length&&s.rates)s.rates.slice(-50).forEach(r=>pts.push({kb:r.kb}));
     const ph=s.phone||{},L=(s.current||{}).live;
     const up=!!(L&&s.running&&(L.rate||0)>5e4);
@@ -122,22 +126,24 @@ async function tick(){
     pts.push({kb:up?L.rate/1000:0});if(pts.length>120)pts.shift();draw();
     $('spT').textContent=up?`зараз ${(L.rate/1e6).toFixed(1).replace('.',',')} МБ/с`:'швидкість за останні хвилини';
     let pill='Зупинено',cls='';
-    if(s.finished){pill='Готово';cls='on';}
+    const idle=!!s.finished;document.body.classList.toggle('idle',idle);
+    if(idle&&(s.running||!s.phone_sync)){pill=s.running?'Чекає нового':'Готово';cls='on';}
     else if(s.running&&ph.connected===false){pill='Немає телефона';cls='warn';}
-    else if(s.running){pill='Працює';cls='on';}
+    else if(s.running){pill=s.kind==='regular'?'Нове з телефона':'Працює';cls='on';}
     $('pill').className='pill '+cls;$('pillT').textContent=pill;
     if(s.active&&s.active.last){ACT=s.active;RUN=!!s.running&&!s.finished;tickRt();}
     if(L&&s.running){
       $('nowT').textContent='Вивантажує';
       $('nowV').textContent=up?(L.rate/1e6).toFixed(1).replace('.',',')+' МБ/с':'чекає';
       $('partV').textContent=L.eta!=null?'≈ '+dur(L.eta):'—';
-    }else{$('nowT').textContent='Google Фото';$('nowV').textContent=s.running?'готується':'—';$('partV').textContent='—';}
+    }else{$('nowT').textContent='Google Фото';$('nowV').textContent=s.finished?'Усе вивантажено':s.running?'готується':'—';$('partV').textContent='—';}
     $('eta').textContent=s.running&&s.eta?dur(s.eta):'—';
     {const p=s.phone_sync;$('phRow').style.display=p?'':'none';
      if(p){const r=((s.current||{}).recent)||[],now=s.running&&r.length&&r.filter(x=>/^(\.\/)?@(iphone|android)\//.test(x.key||'')).length>=r.length/2;
        $('phK').textContent='З '+p.name;$('phV').textContent=now?`вивантажується зараз · ще ${nf(p.waiting)}`:p.waiting?`у черзі ${nf(p.waiting)} файлів`:p.copy;}}
     {const c=s.current||{},b=L&&L.parts?L.size:c.bytes,f=L&&L.parts?L.files:c.files;
-     $('onph').textContent=s.running&&b?`${gb(b)} · ${nf(f)} файлів`:'—';}
+     $('onph').textContent=s.running&&!s.finished&&b?`${gb(b)} · ${nf(f)} файлів`:'—';}
+    {const l=[(s.sessions||[])[0],(s.regular||[])[0]].filter(Boolean).sort((a,b)=>b.end-a.end)[0];$('lastRow').style.display=idle&&l?'':'none';if(l)$('lastV').textContent=new Date(l.end*1000).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}
     $('bat').textContent=ph.battery!=null?ph.battery+' %'+(ph.charging?' · заряджається':''):'—';
     $('temp').textContent=ph.temp!=null?ph.temp.toFixed(0)+' °C':'—';
     $('link').textContent=ph.connected===false?'не підключено':ph.via==='usb'?'кабель':ph.via?'Wi‑Fi':'—';

@@ -2,11 +2,11 @@
 # -*- coding: utf-8 -*-
 """Локальна сторінка прогресу для run.sh (NAS -> Pixel -> Google Фото).
 
-Запуск:  python3 ~/nas-pixel-backup/dashboard.py
-Відкрити: http://127.0.0.1:8765
+Запускає його start_server.sh; окремо: PB_STATE=<папка даних> python3 dashboard.py
+Відкрити: http://127.0.0.1:8777
 Нічого не змінює: лише читає журнали скрипта, розміри файлів на NAS і стан телефона.
 """
-import json, os, re, subprocess, threading, time, glob, random, tempfile, urllib.parse
+import json, os, re, subprocess, sys, threading, time, glob, random, tempfile, urllib.parse
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,7 +30,8 @@ phone = {"t": 0, "data": None}
 def read_lines(p):
     try:
         with open(p, encoding="utf-8", errors="replace") as f:
-            return f.read().splitlines()
+            t = f.read().split("\n")       # не splitlines(): у назвах бувають інші знаки кінця рядка
+        return t[:-1] if t and not t[-1] else t
     except FileNotFoundError:
         return []
 
@@ -179,6 +180,154 @@ def sync_status():
     return dict(last=last, errors=errs, done=done, running=running)
 
 
+BASE_CACHE = {"m": None, "v": frozenset()}
+DONE_LOCK = threading.Lock()
+BASE_F = os.path.join(STATE, "session_base.txt")      # що вже було у хмарі, коли завершився попередній бекап
+SESS_F = os.path.join(STATE, "sessions.json")         # історія завершених бекапів
+
+
+def user_skipped():
+    """Файли, які користувач попросив не вивантажувати."""
+    return {l.split("\t")[0] for l in read_lines(os.path.join(STATE, "user_skipped.txt")) if l.strip()}
+
+
+def session_base():
+    try:
+        m = os.stat(BASE_F).st_mtime_ns
+    except OSError:
+        return frozenset()
+    if BASE_CACHE["m"] != m:
+        BASE_CACHE.update(m=m, v=frozenset(read_lines(BASE_F)))
+    return BASE_CACHE["v"]
+
+
+def sessions():
+    try:
+        hist = json.load(open(SESS_F, encoding="utf-8"))
+        for h in hist:
+            h.setdefault("kind", "regular" if h.get("phone") and h["phone"] >= h["files"] else "big")
+        return hist
+    except (OSError, ValueError):
+        return []
+
+
+PHONE_KEYS = ("./@iphone/", "./@android/")
+OPEN_F = os.path.join(STATE, "sessions_open.json")    # коли почався поточний бекап кожного виду
+
+
+def log_since(log, t):
+    """Рядки журналу, новіші за час t."""
+    if not t:
+        return log
+    mark = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    i = len(log)
+    while i and (log[i - 1][:19] >= mark or not log[i - 1][:4].isdigit()):
+        i -= 1
+    return log[i:]
+
+
+def _put(path, text):
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def batches_with(keys, since):
+    """Номери частин, у яких є хоча б один файл з keys (лише частини, створені після since)."""
+    out = set()
+    for f in glob.glob(os.path.join(STATE, "batch_*.txt")):
+        try:
+            if os.path.getmtime(f) < since - 600:
+                continue
+        except OSError:
+            continue
+        if any(l.split("\t")[1] in keys for l in read_lines(f) if "\t" in l):
+            out.add(re.search(r"batch_(\d+)", f).group(1))
+    return out
+
+
+def done_summary(log, sizes, done, skipped, nos):
+    """Підсумок одного бекапу за його частинами (nos): обсяг, час, швидкість, гігабайти по днях."""
+    days, sent, end, spans = {}, 0, None, {}
+    for line in log:
+        m = re.match(TS + r"Частина (\d+)(.*)$", line)
+        if not m or m.group(2) not in nos:
+            continue
+        t, msg = ts(m.group(1)), m.group(3)
+        sp = spans.setdefault(m.group(2), [t, t]); sp[1] = t
+        g = re.match(r": надіслано через Wi-Fi ~(\d+) МБ", msg)
+        if g:
+            mb = int(g.group(1)); sent += mb
+            days[line[:10]] = days.get(line[:10], 0) + mb
+        elif msg.startswith(" завершена"):
+            end = t
+    sec, till = 0, 0
+    for a, b in sorted(spans.values()):     # частини йдуть внахлест: спільний час рахуємо раз
+        sec += max(0, b - max(a, till)); till = max(till, b)
+    VID = (".mov", ".mp4", ".m4v", ".3gp", ".avi", ".mts")
+    videos = sum(1 for k in done if os.path.splitext(k)[1].lower() in VID)
+    return {"end": end or time.time(), "files": len(done), "videos": videos, "photos": len(done) - videos,
+            "bytes": sum(sizes.get(k, 0) for k in done), "sec": sec, "speed": sent * 1e6 / sec if sec else None,
+            "days": [{"d": d, "mb": mb} for d, mb in sorted(days.items())][-14:], "skipped": skipped,
+            "unsure": len(set(read_lines(os.path.join(STATE, "uncertain.txt"))) & done)}
+
+
+def _saver():
+    try:
+        return bool(json.load(open(os.path.join(STATE, "live.json"))).get("saver"))
+    except Exception:
+        return False
+
+
+def track_sessions(log, sizes, done, skipped):
+    """Два окремі обліки: великі бекапи з комп’ютера (big) і регулярні нові файли з телефона (regular).
+    Повертає (вид поточного бекапу або None, його ключі, коли почався). Завершені записує в історію."""
+    with DONE_LOCK:
+        base = session_base()
+        new = {"big": set(), "regular": set()}
+        for k in sizes:
+            if k not in base:
+                new["regular" if k.startswith(PHONE_KEYS) else "big"].add(k)
+        try:
+            opened = json.load(open(OPEN_F, encoding="utf-8"))
+        except (OSError, ValueError):
+            opened = {}
+        was = dict(opened); hist = None; closed = set()
+        for kind, keys in new.items():
+            if not keys:
+                opened.pop(kind, None)
+            elif not keys <= done:
+                # найперший бекап програми міг початись ще до цього обліку
+                opened.setdefault(kind, time.time() if base else (ts(log[0][:19]) if log else time.time()))
+            else:
+                since = opened.pop(kind, 0) or time.time() - 86400
+                hist = sessions() if hist is None else hist
+                e = done_summary(log_since(log, since - 60), sizes, keys, 0 if base else skipped, batches_with(keys, since))
+                e["kind"] = kind
+                last = next((h for h in reversed(hist) if h.get("kind") == "regular"), None)
+                if kind == "regular" and last and time.localtime(last["end"])[:3] == time.localtime(e["end"])[:3]:
+                    for f in ("files", "videos", "photos", "bytes", "sec", "unsure"):   # регулярні — один рядок на день
+                        last[f] = last.get(f, 0) + e[f]
+                    last["end"] = e["end"]
+                else:
+                    hist.append(e)
+                closed |= keys
+                c = globals().get("control")
+                if c and kind == "big":     # про файли з телефона є окреме сповіщення
+                    c.event("Бекап завершено", "Усі файли вивантажено в Google Фото.")
+        if closed:
+            big = [h for h in hist if h.get("kind") != "regular"][-50:]
+            hist = sorted(big + [h for h in hist if h.get("kind") == "regular"][-400:], key=lambda h: h["end"])
+            _put(SESS_F, json.dumps(hist, ensure_ascii=False))
+            _put(BASE_F, "\n".join(sorted((base | closed) & (done | base))))
+        if opened != was:
+            _put(OPEN_F, json.dumps(opened))
+        for kind in ("big", "regular"):
+            if kind in opened:
+                return kind, new[kind], opened[kind]
+        return None, set(), None
+
+
 def active_time(log, gap=600):
     """Скільки секунд скрипт реально працював: сума проміжків між записами журналу,
     коротших за 10 хв (довші проміжки — скрипт був зупинений)."""
@@ -195,14 +344,14 @@ def active_time(log, gap=600):
 
 IDLE_CACHE = {"t": 0, "v": None}
 
-def idle_report():
+def idle_report(since=0):
     """Простої за 24 год: хвилини з вивантаженням <250 КБ/с або без даних (thermal.tsv), що йдуть підряд ≥3 хв, з причиною з log.txt."""
-    if time.time() - IDLE_CACHE["t"] < 60 and IDLE_CACHE["v"] is not None:
+    if time.time() - IDLE_CACHE["t"] < 60 and IDLE_CACHE["v"] is not None and IDLE_CACHE.get("s") == since:
         return IDLE_CACHE["v"]
     rows = [l.split("\t") for l in read_lines(os.path.join(STATE, "thermal.tsv"))[1:]][-1440:]
     if not rows:    # бекап ще жодного разу не працював — простоїв немає
         v = {"total": 0, "items": [], "by": [], "span": 0}
-        IDLE_CACHE.update(t=time.time(), v=v)
+        IDLE_CACHE.update(t=time.time(), v=v, s=since)
         return v
     # абсолютний час: йдемо з кінця, коли години «зростають» назад — це попередня доба
     day = time.time(); pts = []; prev = None
@@ -223,6 +372,7 @@ def idle_report():
     # Хвилини без жодного запису (телефон відпав, програма/Mac вимкнені) — теж простій.
     now_m = int(time.time() // 60) * 60
     _lt = time.localtime(); midnight = int(time.mktime((_lt.tm_year, _lt.tm_mon, _lt.tm_mday, 0, 0, 0, 0, 0, -1)))
+    midnight = max(midnight, int(since) // 60 * 60)     # новий бекап: простої й обсяг попереднього не враховуємо
     start = max(midnight, int(pts[0][0])) if pts else midnight   # доба — з 00:00, о півночі скидається
     busy = {int(t) for t, kb in pts if kb >= 250}   # <250 КБ/с — службовий трафік (ADB по Wi‑Fi), не вивантаження
     # точніше джерело — журнал рушія: «хв N: швидкість X КБ/с» щохвилини під час вивантаження
@@ -285,7 +435,7 @@ def idle_report():
             if t >= midnight:
                 tf += prep[m.group(1)][0]; tmb += prep[m.group(1)][1]; tparts += 1
     v["today"] = {"files": tf, "mb": tmb, "parts": tparts}
-    IDLE_CACHE.update(t=time.time(), v=v)
+    IDLE_CACHE.update(t=time.time(), v=v, s=since)
     return v
 
 
@@ -302,7 +452,17 @@ def status():
     w = load_work()
     wsizes = w["sizes"]
     done = set(read_lines(DONE)) & set(wsizes)
+    # пропущене на прохання користувача не рахуємо: інакше бекап ніколи не дійде до 100 %
+    skipped = (user_skipped() & set(wsizes)) - done
+    if skipped:
+        wsizes = {k: v for k, v in wsizes.items() if k not in skipped}
     log = read_lines(LOG)
+    # кожен бекап рахуємо окремо: лише його файли й лише те, що сталося після його початку
+    asizes, adone = wsizes, done
+    kind, keys, since = track_sessions(log, asizes, adone, len(skipped))
+    if kind:
+        wsizes = {k: asizes[k] for k in keys}
+        done = adone & keys
     total = len(wsizes)
 
     # --- журнал ---
@@ -369,7 +529,7 @@ def status():
         f = os.path.join(STATE, f"batch_{no}.txt")
         rows = [l.split("\t") for l in read_lines(f) if "\t" in l]
         info = batches.get(no, {})
-        cbytes = sum(wsizes.get(r[1], 0) for r in rows)
+        cbytes = sum(asizes.get(r[1], 0) for r in rows)
         try:
             st = os.stat(f); started = getattr(st, "st_birthtime", st.st_mtime)
         except OSError:
@@ -394,7 +554,7 @@ def status():
         return {
             "index": index,
             "live": live or None,
-            "no": int(no), "phase": info.get("phase", "copy"), "files": len(rows), "bytes": cbytes,
+            "no": int(no) - (int(nos[0]) - 1 if since and nos else 0), "phase": info.get("phase", "copy"), "files": len(rows), "bytes": cbytes,
             # як у run.py: тип частини — за першим файлом; відео до 4 ГБ, фото до 2 ГБ
             "limit": (4000000000 if rows and os.path.splitext(rows[0][1])[1].lower() in VIDEO_EXT else 2000000000),
             "copy_speed": cbytes / max(1, (end or now) - started),
@@ -404,6 +564,15 @@ def status():
         }
 
     nos = sorted(re.search(r"batch_(\d+)", f).group(1) for f in glob.glob(os.path.join(STATE, "batch_*.txt")))
+    if since:
+        def fresh(n):
+            try:
+                return os.path.getmtime(os.path.join(STATE, f"batch_{n}.txt")) >= since - 60
+            except OSError:
+                return False
+        nos = [n for n in nos if fresh(n)]
+        rates = [x for x in rates if x[0] >= since]
+        errors = [e for e in errors if e["t"] >= since]
     last_done = max([n for n in nos if batches.get(n, {}).get("phase") == "done"] or ["0"])
     # стара частина, що лишилась «у вивантаженні» після перезапуску, — не поточна
     up = [n for n in nos if batches.get(n, {}).get("phase") in ("upload", "delete") and n > last_done]
@@ -415,7 +584,7 @@ def status():
     # --- обсяги ---
     total_bytes = sum(wsizes.values()) if wsizes else None
     done_bytes = sum(wsizes.get(r, 0) for r in done)
-    nas_left = sum(1 for k, o in w["origin"].items() if o == "nas" and k not in done)
+    nas_left = sum(1 for k, o in w["origin"].items() if o == "nas" and k not in adone and k not in skipped)
     # фото і відео окремо (run.py спершу вивантажує всі фото, потім відео)
     VID = (".mov", ".mp4", ".m4v", ".3gp", ".avi", ".mts")
     kinds = {"photo": [0, 0, 0, 0], "video": [0, 0, 0, 0], "takeout": [0, 0, 0, 0]}   # файлів, готово, байт, байт готово
@@ -427,22 +596,27 @@ def status():
 
     # --- швидкість і прогноз: за завершеними частинами поточного запуску ---
     eta = None
-    finished_batches = [b for b in batches.values() if b.get("phase") == "done" and b.get("done_at")]
+    finished_batches = [b for b in batches.values() if b.get("phase") == "done" and b.get("done_at", 0) >= (since or 1)]
     run_batches = [b for b in finished_batches if run_start and b.get("run") == run_start and b.get("mb", 0) > 500]
     throughput = None
     # середня швидкість вивантаження за останні 3 год (з хвилинних замірів, переживає перезапуски)
     recent = [kb for t, kb in rates if t > time.time() - 3 * 3600]
-    if len(recent) >= 20:
+    if len(recent) >= (3 if since else 20):
         throughput = sum(recent) * 1000 / len(recent)
         if total_bytes:
             eta = (total_bytes - done_bytes) / throughput if throughput > 0 else None
     elif run_batches and run_start:
         mb = sum(b["mb"] for b in run_batches)
-        span = max(b["done_at"] for b in run_batches) - run_start
+        span = max(b["done_at"] for b in run_batches) - max(run_start, since or 0)
         if span > 0:
             throughput = mb * 1e6 / span
             if total_bytes:
                 eta = (total_bytes - done_bytes) / throughput
+
+    if eta and _saver():     # стиснення: надіслано менше, ніж важать файли — перераховуємо за завершеними частинами
+        fb = [b for b in finished_batches if b.get("mb") and b.get("sent")]     # mb — розмір частини, sent — скільки надіслано
+        src, out = sum(b["mb"] for b in fb), sum(b["sent"] for b in fb)
+        eta = eta * min(1, out / src) if src and out else None
 
     running = control.is_running() or subprocess.run(["pgrep", "-f", re.escape(os.path.join(control.HERE, "run.py"))],
                              capture_output=True).returncode == 0
@@ -451,9 +625,18 @@ def status():
         attn = json.load(open(os.path.join(STATE, "attention.json"), encoding="utf-8")) if running else []
     except Exception:
         attn = []
+    # рушій після кінця черги не вимикається, а чекає нових фото з телефона — тому дивимось на список, а не на процес
+    finished = bool(asizes) and kind is None
+    if finished:        # між бекапами жодна частина не «поточна»
+        eta = None; cur = stage = None
+    hist = sessions()
+    active = active_time(log_since(log, since))
     return {
+        "sessions": [h for h in hist if h.get("kind") != "regular"][-20:][::-1],
+        "regular": [h for h in hist if h.get("kind") == "regular"][-60:][::-1], "kind": kind, "since": since,
+        "cloud": {"files": len(adone), "bytes": sum(asizes[k] for k in adone)},
         "now": now, "running": running, "finished": finished, "attention": attn, "events": (globals().get("control").EVENTS if globals().get("control") else []), "phone_sync": _phone_sync(), "fill": os.path.exists(os.path.join(STATE, "fill_phone")),
-        "started": ts(log[0][:19]) if log else None, "active": active_time(log),
+        "started": ts(log[0][:19]) if log else None, "active": active,
         "disconnected_since": disconnected_at,
         "total": total, "done": len(done),
         "total_bytes": total_bytes, "done_bytes": done_bytes,
@@ -461,7 +644,7 @@ def status():
         "current": cur, "stage": stage, "throughput": throughput, "eta": eta,
         "batches_done": len(finished_batches),
         "rates": [{"t": t, "kb": kb} for t, kb in rates[-240:]],
-        "errors": errors[-10:][::-1], "error_count": len(errors), "idle": idle_report(),
+        "errors": errors[-10:][::-1], "error_count": len(errors), "idle": idle_report(since or 0),
         "phone": phone_status(), "phone_ui": _phone_ui(), "last_log": last_line_ts, "sync": sync_status(),
     }
 
@@ -569,6 +752,28 @@ li:first-child{border-top:0}
 .alrt{display:flex;gap:12px;align-items:center;border-radius:14px;padding:12px 16px;background:rgba(255,184,77,.1);box-shadow:inset 0 0 0 1px rgba(255,184,77,.45);font-size:14px;line-height:1.45}
 .alrt.bad{background:rgba(255,90,79,.12);box-shadow:inset 0 0 0 1px rgba(255,90,79,.5)}
 .alrt svg{width:22px;height:22px;flex:none;color:var(--warn)}.alrt.bad svg{color:var(--bad)}
+#rest{display:none}.wrap.resting>.grid{display:none!important}.wrap.resting>#rest{display:flex;flex-direction:column;gap:12px;flex:1 1 auto;min-height:0}
+.rhero{position:relative;flex:1 1 0;min-height:190px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.rhero>i{width:76px;height:76px;border-radius:50%;background:var(--good);color:#101119;display:grid;place-items:center;margin-bottom:20px}.rhero>i svg{width:42px;height:42px}.rhero.off>i{background:var(--warn)}
+.rhero h2{margin:0;font-size:34px;line-height:1.15;font-weight:700;letter-spacing:-.01em}.rhero p{margin:8px 0 0;color:var(--ink2);font-size:15px}
+.rctl{position:absolute;top:4px;right:0;display:flex;gap:8px}
+#rest button,#rest a.b{display:inline-flex;align-items:center;justify-content:center;background:var(--track);color:var(--ink);border:0;border-radius:99px;height:36px;padding:0 18px;font:inherit;font-weight:600;font-size:13px;cursor:pointer;text-decoration:none;white-space:nowrap}#rest button.sq{width:36px;padding:0}#rest button.go{background:var(--accent);color:#fff}#rest button:disabled{opacity:.5}
+.r3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:none}
+.r3>div{background:var(--card);box-shadow:inset 0 0 0 1px var(--line);border-radius:18px;padding:22px;height:216px;display:flex;flex-direction:column;align-items:flex-start}
+.r3 .ic{color:var(--cyan);height:26px;margin-bottom:16px}.r3 .ic svg{width:26px;height:26px}.r3 b{font-size:17px;line-height:1.25}.r3 p{margin:6px 0 0;color:var(--ink2);font-size:13px;line-height:1.45}.r3 .f{margin-top:auto;width:100%}
+.r3 .m{display:flex;justify-content:space-between}.r3 .m span{color:var(--ink2);font-size:11px}.r3 .m b{display:block;font-size:15px;font-variant-numeric:tabular-nums}.r3 .bar{margin:0}
+.r2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;flex:0 1 auto;min-height:0;grid-template-rows:minmax(0,1fr)}.r2:has(details[open]){grid-template-columns:minmax(0,1fr) minmax(0,2.3fr)}.hr{display:flex;align-items:baseline;padding:11px 2px;font-size:14px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}.hr:first-child{border-top:0}.hr em{font-style:normal;color:var(--ink2)}.hr b+em{margin-left:auto}
+.ring{position:relative;width:112px;height:112px;margin-bottom:16px}.ring svg{width:100%;height:100%}.ring circle{fill:none;stroke-width:7;stroke-linecap:round;transition:stroke-dasharray .6s}.ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:24px;font-variant-numeric:tabular-nums}
+.rhist{min-height:0;display:flex;flex-direction:column;background:var(--card);box-shadow:inset 0 0 0 1px var(--line);border-radius:18px;padding:18px 22px 8px}
+.hist{overflow:auto;min-height:0}.hist details{border-top:1px solid var(--line)}.hist details:first-child{border-top:0}.hist summary{display:flex;gap:16px;align-items:baseline;padding:11px 2px;cursor:pointer;list-style:none;font-size:14px;font-variant-numeric:tabular-nums}.hist summary::-webkit-details-marker{display:none}
+.hist summary>b{min-width:130px}.hist summary>span{color:var(--ink2)}.hist summary>em{margin-left:auto;font-style:normal;color:var(--ink2)}.hist summary::after{content:'›';color:var(--ink2);transition:transform .2s}.hist details[open] summary::after{transform:rotate(90deg)}.hist .dst{margin:4px 0 0}.hist .dnote{padding-bottom:12px}
+.dhead{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.dhead>i{width:42px;height:42px;flex:none;border-radius:50%;background:var(--good);color:#101119;display:grid;place-items:center}.dhead>i svg{width:24px;height:24px}
+.dhead b{display:block;font-size:22px;line-height:1.2}.dhead span,.dhead em{color:var(--ink2);font-style:normal}.dhead em{margin-left:auto;font-size:13px}
+.dst{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin-top:18px}.dst>div{background:var(--track);border-radius:12px;padding:12px 14px}
+.dst b{display:block;font-size:19px;white-space:nowrap}.dst>div>span{color:var(--ink2);font-size:12px}.dst small{display:block;color:var(--ink2);font-size:11px;margin-top:3px}
+.dbars{display:flex;gap:10px;align-items:stretch;height:130px}.dbars>div{flex:1;max-width:72px;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;padding-bottom:18px;position:relative}
+.dbars b{font-size:12px}.dbars i{width:100%;max-width:34px;background:var(--cyan);border-radius:4px 4px 0 0;flex:none}.dbars span{position:absolute;bottom:0;font-size:11px;color:var(--ink2)}
+.dnote{margin-top:14px;font-size:13px;color:var(--ink2)}.dnote p{margin:4px 0}.dnote b{color:var(--ink)}
 .alrt b{display:block;font-size:14px}.alrt span{color:var(--ink2)}
 .sig{display:inline-flex;align-items:flex-end;gap:2px;height:14px;margin-left:6px;vertical-align:-1px}.sig i{width:4px;border-radius:1px;background:#3a3f57}.sig i.on{background:currentColor}
 .kv dt{color:var(--ink2);white-space:nowrap}.kv dd{margin:0;font-weight:600;text-align:right;min-width:0}
@@ -681,6 +886,7 @@ svg text{fill:var(--ink2);font-size:11px}
 <header><img class="logo" src="/assets/logo.png" alt=""><h1>Pixel <em>Backup</em></h1><nav class="nav"><a href="/" class="cur">Прогрес</a><a href="/files">Файли</a><a href="/setup">Налаштування</a></nav><span class="pill" id="state" style="margin-left:auto;font-variant-numeric:tabular-nums" title="Стан бекапу і скільки часу він реально працював (паузи не рахуються)"><span class="dot" id="stDot"></span><span id="stTxt">…</span><span class="rt" id="runtime"></span></span></header>
 <div id="tipVid" class="alrt" style="display:none;background:rgba(68,201,242,.08);box-shadow:inset 0 0 0 1px rgba(68,201,242,.35)"><div style="flex:1"><b>Відео на Pixel можуть виглядати рожевими чи зеленими — це нормально.</b> <span>Pixel 2016 не вміє показувати деякі сучасні відео (HDR, 10-біт), але в Google Фото вони вивантажуються в оригіналі й виглядають правильно. Більше — у «Налаштування» → «Що варто знати».</span></div><button id="tipVidX" style="flex:none;background:var(--track);color:var(--ink);border:0;border-radius:99px;padding:7px 16px;font:inherit;font-weight:600;font-size:13px;cursor:pointer">Зрозуміло</button></div>
 <div id="alerts"></div>
+<div id="rest"></div>
 <div class="grid">
   <div class="card c12 sum">
     <div class="top">
@@ -720,7 +926,7 @@ svg text{fill:var(--ink2);font-size:11px}
     <div class="muted" id="spSub" style="font-size:12px;margin:4px 0 8px"></div>
     <svg id="chart" width="100%" height="130" role="img" aria-label="Швидкість по 10 хвилин за останні години"></svg>
     <div class="legend"><span><i style="background:var(--good)"></i>швидко</span><span><i style="background:var(--cyan)"></i>норма</span><span><i style="background:var(--warn)"></i>повільно</span><span><i style="background:var(--bad)"></i>стоїть</span></div></section>
-    <section class="rs idlebox"><div class="label">Сьогодні <span class="tday" id="todayN"></span></div>
+    <section class="rs idlebox"><div class="label"><span id="todayL">Сьогодні</span> <span class="tday" id="todayN"></span></div>
       <div class="up"><div title="Скільки часу від 00:00 телефон справді надсилав файли в Google Фото"><b id="upPct">—</b><span>часу вивантажує</span></div>
         <div class="idl" title="Сумарний час, коли вивантаження стояло (від 3 хв підряд)"><b id="upIdle">—</b><span>простої</span></div></div>
       <div class="ibar" id="idleBar"></div>
@@ -821,19 +1027,58 @@ function chart(pts){
   $('hit').onmouseleave=()=>{tip.style.display='none';};
 }
 
+// між бекапами: головне — постійний бекап з телефона, нове й історія, а не цифри минулого завантаження
+let IDLE_OPEN=null,SID;
+function sessDetails(d){
+  const D=x=>x.slice(8,10)+'.'+x.slice(5,7),mx=Math.max(1,...d.days.map(x=>x.mb)),best=d.days.reduce((a,b)=>b.mb>a.mb?b:a,d.days[0]||{mb:0,d:''});
+  const t=(v,l,x)=>`<div><b>${v}</b><span>${l}</span>${x?`<small>${x}</small>`:''}</div>`;
+  return `<div class="dst">${t(fmtN(d.photos),'фото')}${t(fmtN(d.videos),'відео')}${d.sec>=60?t(fmtDur(d.sec),'час роботи'):''}${d.speed?t((d.speed/1e6).toFixed(1)+' МБ/с','середня швидкість'):''}${d.days.length>1?t(fmtB(best.mb*1e6),'найкращий день',D(best.d)):''}</div>
+  ${d.days.length>1?`<div class="label" style="margin:16px 0 8px">Вивантажено по днях, ГБ</div><div class="dbars">${d.days.map(x=>`<div><b>${(x.mb/1000).toFixed(x.mb<10000?1:0)}</b><i style="height:${Math.max(2,Math.round(x.mb/mx*86))}px"></i><span>${D(x.d)}</span></div>`).join('')}</div>`:''}
+  <div class="dnote">${d.skipped?`<p><span>Пропущено на ваше прохання, файлів:</span> <b>${fmtN(d.skipped)}</b></p>`:''}${d.unsure?`<p title="Google Фото не передавав ці файли повторно. Зазвичай це означає, що такі самі вже є в хмарі."><span>Без передавання, ймовірно вже були в хмарі, файлів:</span> <b>${fmtN(d.unsure)}</b></p>`:''}</div>`;}
+const fmtF=n=>fmtN(n)+' '+(n%10==1&&n%100!=11?'файл':n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?'файли':'файлів');
+const RI=(d,w)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w||1.7}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+function drawIdle(s){const reg=s.kind==='regular',on=!!s.finished||reg,R=$('rest');document.querySelector('.wrap').classList.toggle('resting',on);if(!on)return;
+  const c=s.cloud||{files:s.done,bytes:s.done_bytes},p=s.phone_sync,ph=s.phone||{},off=!s.running&&!!p;
+  const phone=!p?['Телефон','Увімкніть, і нові фото з iPhone чи Android самі йтимуть у Google Фото.','<button data-a="files">Увімкнути</button>']
+    :[esc(p.name),`<span>${esc(p.copy.charAt(0).toUpperCase()+p.copy.slice(1))}</span><br>${off?'Нові фото чекатимуть, поки бекап на паузі.':'Нові фото самі йдуть у Google Фото.'}`,
+      p.frac!=null?`<div class="bar"><i style="width:${Math.min(100,p.frac*100).toFixed(0)}%;background:var(--cyan)"></i></div>`:`<button data-a="sync" data-k="${esc(p.kind)}" ${p.busy?'disabled':''}>Перевірити зараз</button>`];
+  // регулярний бекап: кілька нових файлів з телефона — той самий екран, у колі відсоток
+  let circ='',ttl='Усе в Google Фото',sub=`${fmtF(c.files)} · ${fmtB(c.bytes)}`;
+  if(reg){const L=(s.current||{}).live,b=Math.min(s.total_bytes||0,(s.done_bytes||0)+(L&&s.running?Math.min(L.sent||0,L.size||0):0)),q=s.total_bytes?b/s.total_bytes:0;
+    circ=`<div class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" stroke="var(--track)"/><circle cx="50" cy="50" r="45" stroke="var(--accent)" stroke-dasharray="${(q*282.7).toFixed(1)} 283" transform="rotate(-90 50 50)"/></svg><b>${Math.floor(q*100)}%</b></div>`;
+    ttl='Нове з телефона';sub=`${fmtN(s.done)} з ${fmtF(s.total)} · ${fmtB(s.total_bytes)}`;}
+  const card=(ic,a)=>`<div><span class="ic">${RI(ic)}</span><b>${a[0]}</b><p>${a[1]}</p><div class="f">${a[2]}</div></div>`;
+  const m=(v,l)=>`<div><b>${v}</b><span>${l}</span></div>`;
+  const px=['Pixel',ph.connected===false?'Не підключено. Перевірте кабель.':'На зв’язку, готовий вивантажувати.',ph.connected===false?'':`<div class="m">${m(ph.temp!=null?ph.temp.toFixed(0)+' °C':'—','температура')}${m(ph.battery!=null?ph.battery+' %':'—','батарея')}${m(ph.free_gb!=null?ph.free_gb.toFixed(0)+' ГБ':'—','вільно')}</div>`];
+  const day=t=>new Date(t*1000).toLocaleDateString('uk-UA',{day:'2-digit',month:'2-digit',year:'numeric'});
+  const H=(s.sessions||[]).map(d=>`<details data-e="${d.end}" ${IDLE_OPEN==d.end?'open':''}><summary><b>${day(d.end)}</b><em>${fmtF(d.files)} · ${fmtB(d.bytes)}</em></summary>${sessDetails(d)}</details>`).join('');
+  const G=(s.regular||[]).map(d=>`<div class="hr"><b>${day(d.end)}</b><em>${fmtF(d.files)} · ${fmtB(d.bytes)}</em></div>`).join('');
+  const h=`<div class="rhero ${off?'off':''}"><div class="rctl"><button class="sq" data-a="mini" title="Міні-вікно">${$('hcMini').innerHTML}</button><button data-a="${s.running?'stop':'start'}" class="${off?'go':''}">${s.running?'Призупинити':off?'Продовжити':'Почати бекап'}</button></div>
+    ${circ&&!off?circ:`<i>${off?RI('<path d="M9 6v12M15 6v12"/>',3):RI('<path d="M5 12.5l4.5 4.5L19 7.5"/>',2.6)}</i>`}<h2>${off?'На паузі':ttl}</h2><p>${sub}</p></div>
+  <div class="r3">${card('<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',phone)}${card('<path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>',['Папка або диск','Додайте фото й відео з комп’ютера. Програма вивантажить лише нове.','<a class="b" href="/files">+ Додати папку</a>'])}${card('<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.5 4.5 0 0 0 7 18.5z"/><path d="M12 16v-5M9.8 13 12 10.8 14.2 13"/>',px)}</div>
+  <div class="r2"><div class="rhist"><div class="label">Регулярні, з телефона</div><div class="hist">${G||'<div class="hr"><em>Тут з’являться нові файли з телефона.</em></div>'}</div></div><div class="rhist"><div class="label">Великі бекапи</div><div class="hist">${H||'<div class="hr"><em>Ще не було.</em></div>'}</div></div></div>`;
+  if(R._h!==h){R._h=h;R.innerHTML=h;}}
+$('rest').addEventListener('toggle',e=>{const d=e.target;if(!d.dataset||!d.dataset.e)return;if(d.open){IDLE_OPEN=d.dataset.e;$('rest').querySelectorAll('details[open]').forEach(x=>{if(x!==d)x.open=false;});}else if(IDLE_OPEN==d.dataset.e)IDLE_OPEN=null;},true);
+$('rest').addEventListener('click',async e=>{const b=e.target.closest('button[data-a]');if(!b)return;
+  const a=b.dataset.a;if(a==='files'){location.href='/files';return;}if(a==='mini'){$('hcMini').click();return;}
+  b.disabled=true;const r=await hcPost(a==='sync'?'/api/'+b.dataset.k+'/sync':'/api/'+a);if(r&&r.ok===false&&r.msg)alert(r.msg);setTimeout(tick,800);});
+
 async function tick(pre){
   let s=pre;if(!s){try{s=await (await fetch('/api/status')).json();}catch(e){$('upd').textContent='Сервер сторінки не відповідає.';return;}
     try{localStorage.setItem('pbLast',JSON.stringify(s));}catch(e){}}
   // стан
   let st='Працює',col='var(--good)';
-  if(s.finished&&!s.running){st='Завершено';col='var(--accent)';}
+  if(s.finished&&(s.running||!s.phone_sync)){st=s.running?'Чекає нового':'Усе вивантажено';col='var(--good)';}
+  else if(s.kind==='regular'&&s.running&&!s.disconnected_since&&s.phone&&s.phone.connected){st='Вивантажує нове';}
   else if(!s.running){st='Зупинено';col='var(--bad)';}
   else if(s.disconnected_since||(s.phone&&!s.phone.connected)){st='Пауза: телефон не на зв’язку';col='var(--warn)';}
   PAUSED=!!(s.running&&!s.finished&&(s.disconnected_since||(s.phone&&!s.phone.connected)));
+  if(SID!==undefined&&SID!==s.since){[...PVH,...PVQ].forEach(x=>URL.revokeObjectURL(x.url));PVH.length=0;PVQ.length=0;PVCUR=null;$('pvbox').innerHTML='';pvLib();}   // новий бекап — без кадрів попереднього
+  SID=s.since;
   try{drawPui(s);}catch(e){}
   if(s.active&&s.active.last){ACTIVE=s.active; RUNNING=!!s.running&&!s.finished; tickRuntime();}
-  {let seen=0;try{seen=localStorage.getItem('pbTipVid');}catch(e){}$('tipVid').style.display=s.running&&!seen?'':'none';}
-  $('stDot').style.background=col;$('stTxt').textContent=st;
+  {let seen=0;try{seen=localStorage.getItem('pbTipVid');}catch(e){}$('tipVid').style.display=s.running&&!s.finished&&s.kind!=='regular'&&!seen?'':'none';}
+  $('stDot').style.background=col;$('stTxt').textContent=st;$('runtime').style.display=s.finished||s.kind==='regular'?'none':'';
   // загальний
   const pctB=s.total_bytes?s.done_bytes/s.total_bytes:null, pctF=s.total?s.done/s.total:0;
   const pct=(pctB??pctF)*100;
@@ -844,8 +1089,9 @@ async function tick(pre){
   if(s.kinds){const v=s.kinds.video,p=s.kinds.photo;
     const left=Math.max(Math.ceil((v[2]-v[3])/3.7e9),Math.ceil((v[0]-v[1])/600))+(p[0]-p[1]>0?1:0);
     {const no=(s.current&&s.current.no)||s.batches_done;$('sParts').textContent=`частина ${fmtN(no)} з ~${fmtN(no+left)}`;}}
-  $('sSpeed').textContent=s.throughput?'в середньому '+(s.throughput/1e6).toFixed(1)+' МБ/с':'';$('sSpeed').title='Середня швидкість бекапу — з неї рахується час до кінця';
-  $('sEta').textContent=s.eta?fmtDur(s.eta):'—';
+  $('sSpeed').textContent=s.throughput&&!s.finished?'в середньому '+(s.throughput/1e6).toFixed(1)+' МБ/с':'';$('sSpeed').title='Середня швидкість бекапу — з неї рахується час до кінця';
+  $('sEta').textContent=s.eta?fmtDur(s.eta):'—';$('sParts').style.display='none';
+  drawIdle(s);
   // частини в роботі: вивантаження в Google Фото і паралельне копіювання наступної частини на телефон
   {
   const c=s.current,g=s.stage;
@@ -887,6 +1133,9 @@ async function tick(pre){
           const u=c.files-gl;
           $('curMain').textContent=`Вивантажено ${fmtN(u)} з ${fmtN(c.files)} файлів`;
           $('cbar').style.width=Math.min(100,u/Math.max(c.files,1)*100)+'%';
+        }else if(L&&L.saver){
+          $('curMain').textContent=`Надіслано ≈ ${fmtN(Math.round(sent))} МБ · Google Фото стискає файли`;
+          $('cbar').style.width=Math.min(95,sent/Math.max(tot,1)*100)+'%';
         }else{
           $('curMain').textContent=`Надіслано ≈ ${fmtN(Math.round(Math.min(sent,tot)))} з ${fmtN(Math.round(tot))} МБ`;
           $('cbar').style.width=Math.min(100,sent/Math.max(tot,1)*100)+'%';
@@ -971,6 +1220,7 @@ async function tick(pre){
       AL.push([low?'bad':'warn','Телефон не заряджається',
         `Батарея ${p.battery}%${p.left_min!=null?` — вистачить ${fmtLeft(p.left_min)}`:''}. Поставте телефон на зарядку: коли він сяде, бекап зупиниться.${p.via==='wifi'?' Підійде будь-яка зарядка — кабель до Mac не потрібен.':''}`]);
     }
+    if(p.temp!=null&&p.temp>=42)AL.push([p.temp>=45?'bad':'warn','Телефон перегрівається','Від нагріву Pixel сам пригальмовує, і вивантаження йде в 2–3 рази повільніше, а батарея зношується. Охолодіть телефон: кулер для телефона на задній кришці, без чохла, на твердій поверхні, подалі від тепла.']);
     if(p.free_gb!=null){const used=(1-p.free_gb/p.total_gb)*100;ph+=T('disk','Вільно',`${p.free_gb.toFixed(1)}<small>з ${p.total_gb.toFixed(0)} ГБ</small>`,MB(used,used>85?'var(--warn)':'var(--cyan)'));}
     if(p.battery!=null){const bc=p.charging?'':(p.battery<25||(p.left_min!=null&&p.left_min<45)?'bad':'warn');
       ph+=T('bat','Батарея',`${p.battery}%<small>${p.charging?'⚡':(p.left_min!=null?'не заряджається · '+fmtLeft(p.left_min):'не заряджається')}</small>`,MB(p.battery,p.battery<30?'var(--bad)':p.charging?'var(--good)':'var(--warn)'),(bc||'')+' batt');}
@@ -990,7 +1240,7 @@ async function tick(pre){
     const span=Math.max(1,I.span),up=Math.max(0,100-I.total/span*100);
     $('upPct').textContent=up.toFixed(0)+'%';
     $('upIdle').textContent=I.total?h(I.total):'0';
-    {const d=I.today||{};$('todayN').textContent=d.parts?`вивантажено ${d.mb>=1000?(d.mb/1000).toFixed(1)+' ГБ':d.mb+' МБ'} · ${d.files.toLocaleString('uk-UA')} файлів`:'з 00:00';}
+    {const d=I.today||{},own=s.since&&s.since>new Date().setHours(0,0,0,0)/1000;$('todayL').textContent=own?'Цей бекап':'Сьогодні';$('todayN').textContent=d.parts?`вивантажено ${d.mb>=1000?(d.mb/1000).toFixed(1)+' ГБ':d.mb+' МБ'} · ${d.files.toLocaleString('uk-UA')} файлів`:own?'':'з 00:00';}
     if(!I.span){$('upPct').textContent='—';$('upIdle').textContent='—';}
     const eb=$('errB');eb.style.display='none';eb.textContent=`⚠ Помилок за 3 год: ${s.error_count}`;
     $('idleBar').innerHTML=!I.span?'':`<i style="flex:${span-I.total};background:var(--good)" title="вивантаження"></i>`+I.by.map(([w,m])=>`<i title="${esc(T[w]||w)}: ${h(m)}" style="flex:${m};background:${C[w]||'var(--line)'}"></i>`).join('');
@@ -1009,18 +1259,19 @@ async function hcPost(path){const r=await fetch(path,{method:'POST',headers:{'Co
   try{return await r.json()}catch(e){return {ok:r.ok}}}
 function drawHc(s){if(HC.busy)return;HC.running=!!s.running;const g=$('hcGo'),r=$('hcRe');
   if(s.running){g.innerHTML='<span class="i"><svg width="10" height="11" viewBox="0 0 10 11"><rect x="1" y="0" width="3" height="11" rx="1" fill="currentColor"/><rect x="6" y="0" width="3" height="11" rx="1" fill="currentColor"/></svg></span><span class="t">Призупинити</span>';g.className='';g.title='Акуратно зупиняє бекап. Що вже вивантажено — збережено; незавершена частина скопіюється знову після «Продовжити».';r.style.display='';}
-  else{g.innerHTML='<span class="i"><svg width="10" height="11" viewBox="0 0 10 11"><path d="M1 0.8v9.4c0 .6.7 1 1.2.6l7-4.7c.4-.3.4-.9 0-1.2l-7-4.7C1.7-.2 1 .2 1 .8z" fill="currentColor"/></svg></span><span class="t">'+(s.done>0&&!s.finished?'Продовжити':'Почати бекап')+'</span>';g.className='go';g.title='Запускає бекап. Продовжить з місця, де зупинився.';r.style.display='none';}
+  else{g.innerHTML='<span class="i"><svg width="10" height="11" viewBox="0 0 10 11"><path d="M1 0.8v9.4c0 .6.7 1 1.2.6l7-4.7c.4-.3.4-.9 0-1.2l-7-4.7C1.7-.2 1 .2 1 .8z" fill="currentColor"/></svg></span><span class="t">'+(s.done>0?'Продовжити':'Почати бекап')+'</span>';g.className='go';g.title='Запускає бекап. Продовжить з місця, де зупинився.';r.style.display='none';}
   g.disabled=false;r.disabled=false;}
 $('tipVidX').onclick=()=>{try{localStorage.setItem('pbTipVid','1');}catch(e){}$('tipVid').style.display='none';};
 $('hcMini').onclick=()=>{try{webkit.messageHandlers.pb.postMessage('mini:on');}catch(e){location.href='/mini';}};
 $('hcGo').onclick=async()=>{const run=HC.running;
   HC.busy=true;$('hcGo').disabled=true;$('hcGo').textContent=run?'Зупиняю…':'Запускаю…';
   const res=await hcPost(run?'/api/stop':'/api/start');HC.busy=false;
+  if(res&&res.check){location.href='/setup';return}
   if(res&&res.ok===false&&res.msg)alert(res.msg);tick();};
 $('hcRe').onclick=async()=>{if(!confirm('Перезапустити бекап? Він зупиниться і одразу почнеться знову з того ж місця.'))return;
   HC.busy=true;$('hcRe').disabled=true;$('hcGo').disabled=true;await hcPost('/api/restart');HC.busy=false;tick();};
 // одразу показати останні відомі цифри, поки не прийшли свіжі
-try{const pl=localStorage.getItem('pbLast');if(pl)tick(JSON.parse(pl)).catch(()=>{});}catch(e){}
+try{const pl=localStorage.getItem('pbLast');const pj=pl&&JSON.parse(pl);if(pj&&Date.now()/1000-pj.now<120)tick(pj).catch(()=>{});}catch(e){}
 tick();setInterval(tick,5000);
 $('cpRestart').onclick=async()=>{if(!confirm('Перезапустити бекап? Він зупиниться і одразу почнеться знову з того ж місця. Частина, що копіювалась, докопіюється.'))return;
   const b=$('cpRestart');b.disabled=true;b.textContent='Перезапускаю…';
@@ -1157,6 +1408,8 @@ def make_one():
     keys = []
     for bf in bfs:
         keys += [l.split("\t")[1] for l in read_lines(bf) if l.count("\t") >= 1]
+    base = session_base()
+    keys = [k for k in keys if k not in base]
     fresh = [k for k in keys if k not in PREVIEW["seen"]]
     if not fresh:  # усі файли цих частин уже показані — починаємо коло заново
         PREVIEW["seen"].clear(); fresh = keys
@@ -1219,13 +1472,19 @@ def preview_worker():
 def preview():
     """Кожне превʼю віддається один раз; файл не повторюється, доки не покажуться всі з двох останніх частин."""
     PREVIEW["last_req"] = time.time()
+    m = BASE_CACHE["m"]
+    if PREVIEW.get("base") != m:        # почався новий бекап — кадри попереднього викидаємо
+        PREVIEW["base"] = m; PREVIEW["last"] = None
+        while PREVIEW["pool"]:
+            PREVIEW["pool"].popleft()
     if not PREVIEW["pool"]:
         with PREVIEW["lock"]:
             if not PREVIEW["pool"]:
                 make_one()
     if PREVIEW["pool"]:
         PREVIEW["last"] = PREVIEW["pool"].popleft()
-    return PREVIEW["last"]
+        return PREVIEW["last"]
+    return PREVIEW["last"] if any(k not in session_base() for k in PREVIEW["seen"]) else None
 
 
 ASSETS = {"logo.png": "image/png", "Gilroy-Regular.ttf": "font/ttf",
@@ -1235,17 +1494,48 @@ ASSETS = {"logo.png": "image/png", "Gilroy-Regular.ttf": "font/ttf",
           "fixed.js": "text/javascript; charset=utf-8"}
 
 
+_ST = {"t": 0.0, "body": b""}
+_ST_LOCK = threading.Lock()
+
+
+def status_body():
+    """Стан для всіх відкритих сторінок (вікно, міні, телефон) рахуємо раз на 2 с, а не для кожної окремо."""
+    with _ST_LOCK:
+        if time.time() - _ST["t"] > 2 or time.time() < _ST["t"]:
+            _ST["body"] = json.dumps(status()).encode()
+            _ST["t"] = time.time()
+        return _ST["body"]
+
+
 class H(BaseHTTPRequestHandler):
     def bad_host(self):
         if (self.headers.get("Host") or "") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
             self.send_response(403); self.end_headers(); return True
         return False
 
+    def fail(self, code, e):
+        if not isinstance(e, ConnectionError):
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), self.command, self.path[:200], type(e).__name__, str(e)[:300], file=sys.stderr, flush=True)
+            try:
+                self.send_response(code); self.end_headers()
+            except OSError:
+                pass
+
     def do_GET(self):
+        try:
+            self.get()
+        except ConnectionError:
+            pass
+        except ValueError as e:            # offset=abc тощо
+            self.fail(400, e)
+        except Exception as e:   # noqa: BLE001
+            self.fail(500, e)
+
+    def get(self):
         if self.bad_host():
             return
         if self.path.startswith("/api/status"):
-            body = json.dumps(status()).encode()
+            body = status_body()
             ctype = "application/json"
         elif self.path in ("/", "/index.html"):
             if not os.path.exists(WORK):
@@ -1300,21 +1590,38 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    timeout = 60           # завислий клієнт не тримає потік вічно
+
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionError, TimeoutError, OSError):
+            pass           # сторінку закрили або оновили посеред відповіді — це не помилка
+
     def do_POST(self):
         if self.bad_host():
             return
-        n = int(self.headers.get("Content-Length") or 0)
+        # лише запити з цієї ж сторінки (захист від сторонніх сайтів) — до читання тіла
+        if (self.headers.get("Origin") or f"http://127.0.0.1:{PORT}") not in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}") \
+                or (self.headers.get("Sec-Fetch-Site") or "none") not in ("same-origin", "none"):
+            self.send_response(403); self.end_headers(); return
+        n = self.headers.get("Content-Length") or "0"
+        if not n.isdigit() or int(n) > 1 << 20:
+            self.close_connection = True
+            self.send_response(400); self.end_headers(); return
+        n = int(n)
         try:
             data = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(data, dict):
                 raise ValueError
         except ValueError:   # зіпсований запит — нічого не змінюємо
             self.send_response(400); self.end_headers(); return
-        # лише запити з цієї ж сторінки (захист від сторонніх сайтів)
-        origin = self.headers.get("Origin") or ""
-        if origin and origin != f"http://127.0.0.1:{PORT}":
-            self.send_response(403); self.end_headers(); return
-        code, res = control.handle_post(self.path, data)
+        try:
+            code, res = control.handle_post(self.path, data)
+        except (TypeError, AttributeError, ValueError, KeyError) as e:     # поле не того типу
+            return self.fail(400, e)
+        except Exception as e:   # noqa: BLE001
+            return self.fail(500, e)
         body = json.dumps(res, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -1322,6 +1629,11 @@ class H(BaseHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
 
 
 LAN_PORT = int(os.environ.get("PB_LAN_PORT", "8778"))
@@ -1355,14 +1667,19 @@ class RO(H):
 
 def lan_server():
     try:
-        ThreadingHTTPServer(("0.0.0.0", LAN_PORT), RO).serve_forever()
+        Server(("0.0.0.0", LAN_PORT), RO).serve_forever()
     except OSError:
         pass   # порт зайнятий — працюємо без перегляду з телефона
 
 
 if __name__ == "__main__":
+    try:
+        srv = Server(("127.0.0.1", PORT), H)
+    except OSError as e:
+        print(f"Порт {PORT} зайнятий: {e}", flush=True)
+        raise SystemExit(1)
     threading.Thread(target=lan_server, daemon=True).start()
     print(f"Сторінка прогресу: http://127.0.0.1:{PORT}  (Ctrl-C — зупинити)")
     threading.Thread(target=preview_worker, daemon=True).start()
     control.adopt()
-    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    srv.serve_forever()

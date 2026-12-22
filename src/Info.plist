@@ -4,13 +4,14 @@
 <key>CFBundleName</key><string>Pixel Backup</string>
 <key>CFBundleDisplayName</key><string>Pixel Backup</string>
 <key>CFBundleIdentifier</key><string>com.editcat.pixelbackup</string>
-<key>CFBundleVersion</key><string>1.0</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1.2</string>
+<key>CFBundleShortVersionString</key><string>1.2</string>
 <key>CFBundleExecutable</key><string>PixelBackup</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSLocalNetworkUsageDescription</key><string>Щоб працювати з Pixel та iPhone по Wi‑Fi без кабелю.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

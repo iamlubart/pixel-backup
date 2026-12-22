@@ -44,7 +44,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     // стан для сповіщень
     var wasRunning: Bool?
-    var finishedNotified = false
     var batNotified = false
     var attnShown = Set<String>()
     var eventsSeen = Set<String>()
@@ -59,6 +58,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     var lastErrors = 0
     var serverFails = 0
     var restarting = false
+    var portTold = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         CUR = startLang(); loadLang(CUR)
@@ -88,6 +88,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         p.environment = env
         try? p.run()
         p.waitUntilExit()
+        if p.terminationStatus == 3 && !portTold {       // порт зайняла чужа програма: її сторінку не показуємо як свою
+            portTold = true
+            DispatchQueue.main.async {
+                let a = NSAlert()
+                a.messageText = T("Порт 8777 зайняла інша програма")
+                a.informativeText = T("Закрийте її та відкрийте Pixel Backup ще раз.")
+                a.runModal()
+                exit(0)
+            }
+            Thread.sleep(forTimeInterval: 3600)
+        }
     }
 
     func buildWindow() {
@@ -317,7 +328,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             DispatchQueue.main.async {
                 self.runItem.isEnabled = true
                 if let m = msg, !m.isEmpty, path == "/api/start", m != "Бекап запущено." {
-                    let a = NSAlert(); a.messageText = T(m); a.runModal()
+                    let a = NSAlert(); a.messageText = m.components(separatedBy: "\n").map(T).joined(separator: "\n\n"); a.runModal()
+                    if m.contains("\n") { self.openSetup() }
                 }
                 self.poll(); self.web.reload()
             }
@@ -390,7 +402,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
         let pctS = String(format: "%.1f%%", pct)
         if finished {
-            item.button?.title = "Pixel ✓"
+            item.button?.title = !running && s["phone_sync"] is [String: Any] ? "Pixel ⏸" : "Pixel ✓"
         } else if !running {
             item.button?.title = "Pixel ⏸ \(pctS)"
         } else {
@@ -401,6 +413,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             let h = Int(eta.doubleValue / 3600)
             info += " · \(T("до кінця")) ≈ " + (h >= 24 ? "\(h / 24) \(T("д")) \(h % 24) \(T("год"))" : "\(h) \(T("год"))")
         }
+        if finished { info = T("Усе в Google Фото") }
         if !connected { info += " · " + T("телефон не на зв’язку") }
         infoItem.title = info
         if let ps = s["phone_sync"] as? [String: Any], let t = ps["text"] as? String {
@@ -423,21 +436,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if let was = wasRunning, was, !running, !finished {
             notify(T("Бекап зупинився"), T("Відкрийте Pixel Backup, щоб подивитись причину або запустити знову."))
         }
-        if finished && !finishedNotified && wasRunning != nil {
-            notify(T("Бекап завершено"), T("Усі файли вивантажено в Google Фото."))
-            finishedNotified = true
-        }
-        if running && connected && up < 50_000 {
+        // «Бекап завершено» надсилає сервер подією (один раз), тут не дублюємо
+        if running && !finished && connected && up < 50_000 {
             if slowSince == nil { slowSince = Date() }
             if !idleNotified, let t = slowSince, Date().timeIntervalSince(t) > 600 {
                 notify(T("Вивантаження стоїть"), T("Телефон нічого не надсилає вже") + " \(fmtTime(Date().timeIntervalSince(t))). " + T("Програма пробує виправити сама."))
                 idleNotified = true
             }
         } else {
-            if idleNotified, let t = slowSince { notify(T("Вивантаження відновилось"), T("Простій тривав") + " \(fmtTime(Date().timeIntervalSince(t))).") }
+            if idleNotified, !finished, let t = slowSince { notify(T("Вивантаження відновилось"), T("Простій тривав") + " \(fmtTime(Date().timeIntervalSince(t))).") }
             slowSince = nil; idleNotified = false
         }
-        if running && !connected {
+        if running && !finished && !connected {
             if phoneLostSince == nil { phoneLostSince = Date() }
             if !phoneNotified, let t = phoneLostSince, Date().timeIntervalSince(t) > 120 {
                 notify(T("Телефон не на зв’язку"), T("Перевірте USB-кабель і чи увімкнений телефон."))

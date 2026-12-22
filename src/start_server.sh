@@ -12,7 +12,13 @@ if ! "$PY" -c 'import sys' >/dev/null 2>&1; then
   xcode-select --install >/dev/null 2>&1
   exit 0
 fi
-if ! curl -s -o /dev/null "http://127.0.0.1:$PORT/api/setup"; then
+# порт може займати інша програма: наша відповідь завжди має state_dir
+OURS=$(curl -s -m 20 "http://127.0.0.1:$PORT/api/setup")
+if [ -n "$OURS" ] && ! grep -q state_dir <<<"$OURS"; then exit 3; fi
+if [ -z "$OURS" ] && lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1 && ! curl -s -m 20 "http://127.0.0.1:$PORT/api/setup" | grep -q state_dir; then exit 3; fi
+if [ -z "$OURS" ]; then
+  # журнал сервера не росте безмежно: старий — в архів (одна копія)
+  [ -f "$STATE/server.txt" ] && [ "$(stat -f %z "$STATE/server.txt")" -gt 2000000 ] && mv -f "$STATE/server.txt" "$STATE/server.old.txt"
   cd "$RES"
   PB_STATE="$STATE" PB_PORT=$PORT nohup "$PY" "$RES/dashboard.py" >>"$STATE/server.txt" 2>&1 &
   for i in $(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:$PORT/api/setup" && break; sleep 0.25; done

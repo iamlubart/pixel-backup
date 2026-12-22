@@ -9,3 +9,5 @@ assets/Gilroy-*.ttf
 log.txt
 *_err.txt
 server.txt
+# тимчасові дані тестів
+tests/w/

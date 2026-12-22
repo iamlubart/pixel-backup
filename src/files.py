@@ -19,11 +19,22 @@ def _natural(s):
 
 LISTS = ("work.tsv", "extra.tsv", "takeout.tsv")
 _LOCK = threading.Lock()
+WRITE = threading.RLock()          # зміни priority.txt / user_skipped.txt — по одній
+
+
+def _one(fn):
+    import functools
+    @functools.wraps(fn)
+    def w(*a, **k):
+        with WRITE:
+            return fn(*a, **k)
+    return w
+
 _CACHE = {"sig": None}
 
 
 def _sig(state):
-    names = list(LISTS) + ["done.txt", "uncertain.txt", "user_skipped.txt"]
+    names = list(LISTS) + ["done.txt", "uncertain.txt", "unsure_ok.txt", "user_skipped.txt"]
     out = []
     for n in names:
         try:
@@ -35,7 +46,7 @@ def _sig(state):
 
 def _read_keys(path, col0=True):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return {(l.split("\t")[0] if col0 else l).rstrip("\n") for l in f if l.strip()}
     except OSError:
         return set()
@@ -46,7 +57,7 @@ def _in_work(state):
     keys = set()
     for bf in sorted(glob.glob(os.path.join(state, "batch_*.txt")))[-2:]:
         try:
-            for l in open(bf, encoding="utf-8"):
+            for l in open(bf, encoding="utf-8", errors="replace"):
                 p = l.rstrip("\n").split("\t")
                 if len(p) >= 2:
                     keys.add(p[1])
@@ -62,7 +73,7 @@ def load(state):
         if _CACHE["sig"] == sig and time.time() - _CACHE.get("at", 0) < 20:
             return _CACHE["files"], _CACHE["dirs"]
     done = _read_keys(os.path.join(state, "done.txt"))
-    unc = _read_keys(os.path.join(state, "uncertain.txt"))
+    unc = _read_keys(os.path.join(state, "uncertain.txt")) - _read_keys(os.path.join(state, "unsure_ok.txt"))
     skip = _read_keys(os.path.join(state, "user_skipped.txt"))
     work = _in_work(state)
     files, seen, dirs = [], set(), {}
@@ -70,23 +81,23 @@ def load(state):
         p = os.path.join(state, n)
         if not os.path.exists(p):
             continue
-        for l in open(p, encoding="utf-8"):
+        for l in open(p, encoding="utf-8", errors="replace"):
             r = l.rstrip("\n").split("\t")
             if len(r) < 3 or not r[2].isdigit() or r[0] in seen:
                 continue
             seen.add(r[0])
             key, src, size = r[0], r[1], int(r[2])
-            st = ("skip" if key in skip else "unsure" if key in unc else "done" if key in done
+            st = ("skip" if key in skip and key not in done and key not in unc else "unsure" if key in unc else "done" if key in done
                   else "work" if key in work else "todo")
             files.append([key, src, size, st])
             d = os.path.dirname(src)
             while True:
-                a = dirs.setdefault(d, [0, 0, 0, 0, 0])
+                a = dirs.setdefault(d, [0] * 6)
                 a[0] += 1; a[1] += size
                 if st in ("done", "unsure"):
                     a[2] += 1; a[3] += size
                 elif st == "skip":
-                    a[4] += 1
+                    a[4] += 1; a[5] += size
                 if d in ("/", ""):
                     break
                 d = os.path.dirname(d)
@@ -142,23 +153,24 @@ def _offline(path):
 
 
 def _stat(a):
-    return {"files": a[0], "bytes": a[1], "done": a[2], "done_bytes": a[3], "skip": a[4]}
+    return {"files": a[0], "bytes": a[1], "done": a[2], "done_bytes": a[3], "skip": a[4], "skip_bytes": a[5]}
 
 
 def tree(state, path=None):
     files, dirs = load(state)
     if not dirs:
-        return {"path": "", "root": "", "stat": _stat([0] * 5), "dirs": [], "loose": None, "priority": read_priority(state)}
+        return {"path": "", "root": "", "stat": _stat([0] * 6), "dirs": [], "loose": None, "priority": read_priority(state)}
     r = root(dirs)
     path = path if path in dirs else r
     kids = [{"name": n, "path": p, "offline": _offline(p), **_stat(dirs[p])} for n, p in _children(dirs, path)]
     # файли прямо в цій папці (не в підпапках)
-    loose = [0, 0, 0, 0, 0]
+    loose = [0] * 6
     sub_n = sum(k["files"] for k in kids)
     if dirs[path][0] > sub_n:
         a = dirs[path]
         loose = [a[0] - sub_n, a[1] - sum(k["bytes"] for k in kids), a[2] - sum(k["done"] for k in kids),
-                 a[3] - sum(k["done_bytes"] for k in kids), a[4] - sum(k["skip"] for k in kids)]
+                 a[3] - sum(k["done_bytes"] for k in kids), a[4] - sum(k["skip"] for k in kids),
+                 a[5] - sum(k["skip_bytes"] for k in kids)]
     total = dirs[r]
     crumbs, p = [], path
     while True:
@@ -179,6 +191,7 @@ def tree(state, path=None):
             else:
                 left_v += 1
     return {"path": path, "root": r, "stat": _stat(dirs[path]), "total": _stat(total), "dirs": kids,
+            "unsure": sum(1 for f in files if f[3] == "unsure"),
             "left_kinds": {"photo": left_p, "live": left_live, "video": left_v},
             "loose": _stat(loose) if loose[0] else None, "crumbs": crumbs[::-1], "priority": read_priority(state),
             # скільки ще не вивантажено в першочергових папках (0 — усе вже в Google Фото або папка порожня)
@@ -191,33 +204,58 @@ def tree(state, path=None):
 def _src_left(state, dirs):
     try:
         import json as _j
-        srcs = [x["path"].rstrip("/") for x in _j.load(open(os.path.join(state, "config.json"), encoding="utf-8")).get("sources", [])]
+        srcs = [x["path"].rstrip("/") for x in _j.load(open(os.path.join(state, "config.json"), encoding="utf-8", errors="replace")).get("sources", [])]
     except Exception:
         return {}
     return {q: (dirs[q][0] - dirs[q][2] - dirs[q][4], dirs[q][2]) for q in srcs if q in dirs}
 
 
+def _order(state):
+    try:
+        with open(os.path.join(state, "uncertain.txt"), encoding="utf-8", errors="replace") as f:
+            return {l.rstrip("\n"): i for i, l in enumerate(f)}
+    except OSError:
+        return {}
+
+
+@_one
+def confirm(state):
+    """«Я перевірив»: прибирає позначку з усіх поточних файлів без підтвердження. Самі списки не змінюються — ключі дописуються в unsure_ok.txt."""
+    files, _ = load(state)
+    keys = [f[0] for f in files if f[3] == "unsure"]
+    with open(os.path.join(state, "unsure_ok.txt"), "a", encoding="utf-8") as f:
+        f.write("".join(k + "\n" for k in keys))
+    with _LOCK:
+        _CACHE["sig"] = None
+    return len(keys)
+
+
 def listing(state, path, which="todo", offset=0, limit=200):
     files, _ = load(state)
     pref = path.rstrip("/") + "/"
-    want = {"todo": ("todo", "work"), "done": ("done", "unsure"), "skip": ("skip",), "all": None}.get(which, ("todo", "work"))
+    want = {"todo": ("todo", "work"), "done": ("done", "unsure"), "skip": ("skip",), "unsure": ("unsure",), "all": None}.get(which, ("todo", "work"))
     sel = [f for f in files if f[1].startswith(pref) and (want is None or f[3] in want)]
-    sel.sort(key=lambda f: _natural(f[1]))
+    if which == "unsure":                # найновіші вгорі: порядок рядків uncertain.txt — це порядок вивантаження
+        pos = _order(state)
+        sel.sort(key=lambda f: -pos.get(f[0], 0))
+    else:
+        sel.sort(key=lambda f: _natural(f[1]))
     return {"total": len(sel), "bytes": sum(f[2] for f in sel), "offset": offset,
             "items": [{"name": os.path.basename(f[1]), "rel": f[1][len(pref):], "size": f[2], "status": f[3]}
-                      for f in sel[offset:offset + limit]]}
+                      for f in sel[max(0, offset):max(0, offset) + limit]]}
 
 
-def export(state, path):
+def export(state, path, which="todo"):
     """Список невивантаженого — у новий файл у «Завантаженнях»; показує його у Finder."""
     files, _ = load(state)
     pref = path.rstrip("/") + "/"
-    sel = sorted((f for f in files if f[1].startswith(pref) and f[3] in ("todo", "work")), key=lambda f: f[1].lower())
+    sel = sorted((f for f in files if f[1].startswith(pref) and f[3] in (("unsure",) if which == "unsure" else ("todo", "work"))), key=lambda f: f[1].lower())
     dl = os.path.expanduser("~/Downloads")
-    name = time.strftime("Pixel Backup — не вивантажено %Y-%m-%d %H%M.txt")
+    unsure = which == "unsure"
+    name = time.strftime(f"Pixel Backup — {'без підтвердження' if unsure else 'не вивантажено'} %Y-%m-%d %H%M.txt")
     out = os.path.join(dl, name)
     with open(out, "x", encoding="utf-8") as f:   # "x": ніколи не перезаписуємо наявний файл
-        f.write(f"# Не вивантажено в Google Фото: {len(sel)} файлів, {sum(x[2] for x in sel) / 1e9:.1f} ГБ\n")
+        f.write(f"# {'Без підтвердження' if unsure else 'Не вивантажено'} в Google Фото: {len(sel)} файлів, {sum(x[2] for x in sel) / 1e9:.1f} ГБ\n")
         f.write(f"# Папка: {path}\n# {time.strftime('%d.%m.%Y %H:%M')}\n")
         for x in sel:
             f.write(x[1] + "\n")
@@ -227,11 +265,12 @@ def export(state, path):
 
 def read_priority(state):
     try:
-        return [l.rstrip("\n") for l in open(os.path.join(state, "priority.txt"), encoding="utf-8") if l.strip()]
+        return [l.rstrip("\n") for l in open(os.path.join(state, "priority.txt"), encoding="utf-8", errors="replace") if l.strip()]
     except OSError:
         return []
 
 
+@_one
 def set_priority(state, path, on=True):
     pr = [p for p in read_priority(state) if p != path]
     if on:
@@ -243,6 +282,7 @@ def set_priority(state, path, on=True):
     return pr
 
 
+@_one
 def set_skip(state, path, on=True):
     """Прибрати папку з бекапу (або повернути). Файли на диску не чіпаються — лише список user_skipped.txt."""
     files, _ = load(state)
@@ -250,10 +290,10 @@ def set_skip(state, path, on=True):
     keys = {f[0] for f in files if f[1].startswith(pref) and f[3] in ("todo", "skip")}
     sk = os.path.join(state, "user_skipped.txt")
     try:
-        lines = open(sk, encoding="utf-8").read().splitlines()
+        lines = open(sk, encoding="utf-8", errors="replace").read().split("\n")
     except OSError:
         lines = []
-    lines = [l for l in lines if l.split("\t")[0] not in keys]
+    lines = [l for l in lines if l and l.split("\t")[0] not in keys]
     if on:
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         lines += [f"{k}\t{stamp} папку прибрано з бекапу: {path}" for k in sorted(keys)]
@@ -271,24 +311,28 @@ def set_skip(state, path, on=True):
 LIVE_NOTE = "відео живого фото — не вивантажувати"
 
 
+@_one
 def set_live_skip(state, on=True):
     """Відеочастини живих фото (IMG_1.HEIC + IMG_1.MOV): пропускати чи повертати в бекап."""
     files, _ = load(state)
     vids = (".mov", ".mp4")
     pics = {os.path.splitext(f[0].lower())[0] for f in files if not f[0].lower().endswith(vids + (".m4v", ".3gp", ".avi", ".mts"))}
+    import dates
     live = {f[0] for f in files if f[0].lower().endswith(vids) and os.path.splitext(f[0].lower())[0] in pics
-            and f[3] in ("todo", "skip")}
+            and f[3] in ("todo", "skip")
+            and (not on or f[2] <= 60 << 20 and (dates.is_live_video(f[1]) or not os.path.exists(f[1]) and f[2] <= 12 << 20))}
     sk = os.path.join(state, "user_skipped.txt")
     try:
-        lines = open(sk, encoding="utf-8").read().splitlines()
+        lines = open(sk, encoding="utf-8", errors="replace").read().split("\n")
     except OSError:
         lines = []
     if on:
+        lines = [l for l in lines if l]
         have = {l.split("\t")[0] for l in lines}
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         lines += [f"{k}\t{stamp} {LIVE_NOTE}" for k in sorted(live - have)]
     else:
-        lines = [l for l in lines if not ("відео живого фото" in l and l.split("\t")[0] in live)]
+        lines = [l for l in lines if l and not ("відео живого фото" in l and l.split("\t")[0] in live)]
     tmp = sk + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("".join(l + "\n" for l in lines))
@@ -312,7 +356,7 @@ def _dates(state):
     out = {}
     for n in ("dates.tsv", "dates_live.tsv"):
         try:
-            with open(os.path.join(state, n), encoding="utf-8") as f:
+            with open(os.path.join(state, n), encoding="utf-8", errors="replace") as f:
                 for l in f:
                     r = l.rstrip("\n").split("\t")
                     if len(r) >= 2:
@@ -352,7 +396,7 @@ def dates_list(state, group, offset=0, limit=10):
                           "mtime": r[3] if len(r) > 3 else "", "fix": r[4] if len(r) > 4 else "",
                           "how": r[5] if len(r) > 5 else ""})
     items.sort(key=lambda x: _natural(x["rel"]))
-    return {"total": len(items), "items": items[offset:offset + limit]}
+    return {"total": len(items), "items": items[max(0, offset):max(0, offset) + limit]}
 
 
 def dates_check(state, log):
@@ -374,7 +418,7 @@ def dates_check(state, log):
             old = {}
             p = os.path.join(state, "dates.tsv")
             if os.path.exists(p):
-                for l in open(p, encoding="utf-8"):
+                for l in open(p, encoding="utf-8", errors="replace"):
                     r = l.rstrip("\n").split("\t")
                     if r and r[0]:
                         old[r[0]] = r

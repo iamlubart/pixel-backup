@@ -52,9 +52,6 @@ header .nav a:hover{color:var(--ink)}header .nav a.cur{background:var(--card);co
 @media(max-width:620px){header .nav{margin-left:0;order:3;width:100%;justify-content:center}header .nav a{flex:1;text-align:center;padding:5px 8px}}
 header{align-items:center}
 @media(min-width:1100px){.wrap{display:grid;grid-template-columns:1fr 1fr;column-gap:14px;align-items:start}.wrap>header,.wrap>footer,.wrap>.card:nth-of-type(3){grid-column:1/-1}.wrap>#iphCard{grid-column:1/-1}}
-#thSel button{border:0!important;border-radius:8px!important;padding:6px 14px!important;font:inherit;font-weight:700;cursor:pointer;background:none!important;color:var(--ink2)!important;box-shadow:none!important}
-#thSel button.on{background:var(--card)!important;color:var(--ink)!important;box-shadow:0 1px 3px rgba(0,0,0,.18)!important}
-.thcard .muted{margin:0}
 .steps{margin:10px 0 0;padding-left:18px;color:var(--muted)}.steps li{margin:0 0 8px;line-height:1.45}
 #phCard{position:relative;overflow:hidden}#phCard>*:not(.pxart){position:relative;z-index:1}
 #phCard .pxart{position:absolute;right:-10px;bottom:-40px;height:300px;width:auto;color:var(--ink);opacity:.07;transform:rotate(-8deg);pointer-events:none;z-index:0}
@@ -62,25 +59,25 @@ header{align-items:center}
 </style></head><body><div class="wrap">
 <header><img src="/assets/logo.png" alt=""><h1>Pixel <em>Backup</em></h1><nav class="nav"><a href="/">Прогрес</a><a href="/files">Файли</a><a href="/setup" class="cur">Налаштування</a></nav></header>
 
-<div class="card thcard" style="grid-column:1/-1;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-top:14px;padding-bottom:14px"><b>Вигляд</b><div class="thsel" id="thSel" style="display:inline-flex;gap:4px;margin:0;padding:3px;border-radius:10px;background:var(--track)">
-<button data-th="apple" title="Інтерфейс у стилі Apple: усі дані, графіки й превʼю.">Apple</button><button data-th="minimal" title="Лише головне: відсоток, час до кінця, поточні частини й телефон.">Мінімалізм</button><button data-th="classic" title="Попередній вигляд програми.">Класичний</button></div>
-<div class="muted">Змінюється лише вигляд — бекап не перезапускається.</div></div>
 <div class="card" id="phCard" style="grid-column:1/-1">
   <svg class="pxart" viewBox="0 0 80 160" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="76" height="156" rx="11"/><path d="M2 62H78" /><path d="M2 13a11 11 0 0 1 11-11h54a11 11 0 0 1 11 11v49H2z" fill="currentColor" fill-opacity=".18" stroke="none"/><circle cx="17" cy="16" r="6"/><circle cx="17" cy="16" r="2.6"/><circle cx="31" cy="16" r="2.4"/><circle cx="40" cy="44" r="8.5"/><path d="M44.6 134.2a5.4 5.4 0 1 1-1.6-4.1M40.2 134h5" stroke-width="1.4"/></svg>
   <div class="label"><span class="n" id="n1">1</span>Телефон</div>
   <div id="phone" class="big">…</div>
   <div class="muted" id="phoneSub"></div>
+  <style>.pf{list-style:none;margin:12px 0 0;padding:0;font-size:13.5px}.pf li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;padding:4px 0}.pf small{display:block;color:var(--ink2);font-size:12.5px;line-height:1.45;margin-top:2px}</style>
+  <ul class="pf" id="pf"></ul>
+  <div class="row" style="margin:8px 0 12px"><button id="pfBtn" title="Відкриває на Pixel налаштування Google Фото й перевіряє мову, акаунт і чи ввімкнено бекап. Нічого не змінює." onclick="post('/api/preflight')">Перевірити телефон</button><button id="pfForce" style="display:none" title="Запускає бекап попри попередження й запам’ятовує поточний акаунт." onclick="post('/api/start',{force:true})">Почати все одно</button><span class="muted" id="pfAt"></span></div>
   <label class="wf"><input type="checkbox" id="wifiOn"><span class="tg"></span><span><b>Підключення по Wi‑Fi</b><br><span class="muted" id="wifiSub">Телефон працюватиме без кабелю.</span></span></label>
   <div class="row" style="margin-top:10px"><button title="Завантажує з сайту Google інструмент ADB (близько 10 МБ), через який програма керує телефоном. Встановлюється в папку програми." id="adbBtn" onclick="post('/api/install-adb')">Встановити ADB</button><span class="muted" id="adbMsg"></span></div>
     <details id="phHow" style="margin-top:12px"><summary class="muted" style="cursor:pointer">Як підготувати телефон</summary>
   <ol class="check">
-    <li>Потрібен оригінальний Google Pixel або Pixel XL (2016): лише він вивантажує в Google Фото в оригінальній якості без витрати місця.</li>
+    <li>Найкраще — Google Pixel або Pixel XL (2016): безліміт в оригінальній якості. Підійдуть і моделі від Pixel 2 до Pixel 5 (крім 5a): безліміт, але зі стисненням.</li>
     <li>У Google Фото увімкніть «Резервне копіювання» на потрібний акаунт.</li>
     <li>Налаштування → Про телефон → 7 разів торкніться «Номер збірки» → увімкнуться параметри розробника.</li>
     <li>Параметри розробника: увімкніть «Налагодження USB» і «Не вимикати екран під час заряджання».</li>
     <li>Підключіть телефон кабелем і на телефоні дозвольте налагодження для цього Mac.</li>
     <li>Телефон має бути на Wi‑Fi і на зарядці.</li>
-    <li>Мова телефона — English: програма читає англійські написи Google Фото («Backup complete»).</li>
+    <li>Мова телефона — English: програма читає англійські написи Google Фото («Backup complete»). Перед стартом програма сама перевіряє мову, акаунт і чи ввімкнено бекап.</li>
   </ol>
   </details>
 </div>
@@ -105,7 +102,9 @@ header{align-items:center}
   <div class="label">Що варто знати</div>
   <ul class="faq">
     <li><b>Рожеві чи зелені відео на Pixel — це нормально.</b> Pixel 2016 не вміє показувати деякі сучасні відео (HDR, 10-біт). У Google Фото вони вивантажуються в оригіналі й виглядають правильно.</li>
-                <li><b>Не залишайте акаунт без діла.</b> Google може видалити акаунт, у який 2 роки ніхто не входив, разом із фото. Достатньо хоч зрідка ним користуватися.</li>
+                <li><b>Pixel 2–5 стискають фото й відео.</b> Безліміт на них діє лише в якості Storage saver: фото понад 16 Мп зменшуються до 16 Мп, відео понад 1080p — до 1080p. Тож не видаляйте оригінали після бекапу. На Pixel і Pixel XL 2016 року фото й відео зберігаються без змін. На Pixel 5a, Pixel 6 і новіших безліміту немає.</li>
+    <li><b>Телефон потрібно охолоджувати.</b> Від постійного вивантаження й зарядки Pixel гріється. Вже від 42 °C він сам пригальмовує, і вивантаження йде в 2–3 рази повільніше. Найкраще допомагає кулер для телефона (вентилятор з охолоджувальною пластиною), закріплений на задній кришці: з ним батарея тримається близько 35 °C. Тримайте телефон без чохла, на твердій поверхні, подалі від сонця й обігрівачів. Якщо батарея здулася і кришка відходить — одразу від’єднайте телефон.</li>
+    <li><b>Не залишайте акаунт без діла.</b> Google може видалити акаунт, у який 2 роки ніхто не входив, разом із фото. Достатньо хоч зрідка ним користуватися.</li>
     <li><b>Фото, які лежать лише в iCloud, не потраплять у бекап.</b> Якщо на iPhone увімкнено «Фото iCloud» з параметром «Оптимізувати сховище», старі фото й відео зберігаються на самому iPhone лише як зменшені копії, а оригінали — в iCloud. Програма забирає файли тільки з iPhone, тож такі фото пропустить. Щоб забрати все: на iPhone відкрийте Параметри → ваше ім’я → iCloud → Фото й виберіть «Завантажувати й зберігати оригінали». Коли iPhone докачає оригінали (потрібне вільне місце), програма їх забере.</li>
     <li><b>«iPhone не відповідає» — це нормально.</b> Програма забирає фото з iPhone через домашню Wi‑Fi мережу, без кабелю. Коли iPhone заблокований і лежить без діла, він перестає відповідати в мережі. Програма сама пробує знову кожні кілька хвилин і забере нові фото, щойно iPhone з’явиться в мережі, наприклад коли ви його розблокуєте.</li>
     <li><b>Стежити за прогресом можна, не тримаючи вікно відкритим.</b> Кнопка міні-вікна на сторінці «Прогрес» (поруч із «Призупинити») відкриває маленьке вікно поверх інших програм: відсоток, швидкість і час до кінця. А у верхньому рядку меню Mac, біля годинника, завжди видно «Pixel» з відсотком і поточною швидкістю — натисніть на нього, щоб відкрити меню програми.</li>
@@ -128,22 +127,27 @@ async function tick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup'))
     none:['Телефон не підключено','Підключіть Pixel кабелем або ввімкніть Wi‑Fi нижче.','bad'],unauthorized:['Дозвольте налагодження на телефоні','На екрані телефона натисніть «Дозволити».','warn'],
     offline:['Телефон не відповідає','Від\'єднайте й під\'єднайте кабель.','warn'],many:['Підключено кілька телефонів','Залиште один.','warn'],error:['Помилка ADB','','bad']};
   if(p.state==='device'){$('phone').innerHTML=`<span class="good">${esc(p.model||'Телефон')}</span> · Android ${esc(p.android||'?')}`;
-    $('phoneSub').innerHTML=(p.pixel1?'':'<span class="warn">Це не оригінальний Pixel (2016): Google Фото рахуватиме місце в акаунті. </span>')+(p.photos?'Google Фото встановлено.':'<span class="bad">Google Фото не знайдено.</span>');}
+    $('phoneSub').innerHTML=(p.tier==='saver'?'<span>Безліміт зі стисненням (Storage saver).</span> ':p.tier?'':'<span class="warn">Для цього телефона безліміту немає: Google Фото рахуватиме місце в акаунті.</span> ')+(p.photos?'Google Фото встановлено.':'<span class="bad">Google Фото не знайдено.</span>');}
   else{const m=M[p.state]||[p.state,'','warn'];$('phone').innerHTML=`<span class="${m[2]}">${m[0]}</span>`;$('phoneSub').textContent=m[1];}
   $('adbBtn').style.display=p.adb?'none':'';$('adbBtn').disabled=s.adb_job.busy;$('adbMsg').textContent=s.adb_job.msg||'';
+  {const f=s.preflight||{checks:[]},on=p.state==='device',ic={true:['good','✓'],false:['bad','✕'],null:['warn','!']};
+   $('pf').innerHTML=on?f.checks.map(c=>`<li><span class="${ic[c.ok][0]}">${ic[c.ok][1]}</span><span><span>${esc(c.title)}</span>${c.id==='account'&&f.account?`: <b translate="no">${esc(f.account)}</b>`:''}${c.hint?`<small>${esc(c.hint)}</small>`:''}</span></li>`).join(''):'';
+   $('pfBtn').style.display=on?'':'none';$('pfBtn').disabled=f.busy;$('pfForce').style.display=on&&!s.running&&!f.busy&&f.checks.some(c=>c.block)?'':'none';
+   $('pfAt').innerHTML=!on?'':f.busy?'Перевіряю на телефоні…':f.at?'<span>Перевірено:</span> '+new Date(f.at*1000).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';}
   done('n1',p.state==='device');
   if(document.activeElement!==$('wifiOn'))$('wifiOn').checked=!!p.wifi;
-  $('wifiSub').innerHTML=!p.wifi?'Телефон працюватиме без кабелю. Кабель потрібен лише один раз — і ще раз після перезапуску телефона.'
+  // Pixel і Mac у різних мережах (часто — гостьова Wi‑Fi): без кабелю вони не бачать одне одного
+  const net=x=>String(x||'').split('.').slice(0,3).join('.'),mac=net((s.lan_url||'').replace(/^https?:\/\//,'').split(':')[0]);
+  const far=p.wifi&&p.link!=='wifi'&&p.wifi_ip&&mac&&net(p.wifi_ip)!==mac;
+  $('wifiSub').innerHTML=far?`<span class="warn">Pixel в іншій мережі Wi‑Fi, ніж Mac</span> (${esc(p.wifi_ip)}) — можливо, у гостьовій. Без кабелю вони не бачать одне одного. Підключіть Pixel до тієї самої мережі, що й Mac, а потім на хвилину під’єднайте кабель.`:!p.wifi?'Телефон працюватиме без кабелю. Кабель потрібен лише один раз — і ще раз після перезапуску телефона.'
     :p.link==='wifi'?`<span class="good">Підключено по Wi‑Fi</span> · ${esc(p.wifi_ip||'')}`
     :p.link==='usb'?(p.wifi_ip?`Зараз кабелем. Можна від’єднати — продовжить по Wi‑Fi (${esc(p.wifi_ip)}).`:'Зараз кабелем. Wi‑Fi увімкнеться за хвилину — потім кабель можна від’єднати.')
     :p.wifi_ip?`Шукаю телефон у мережі (${esc(p.wifi_ip)})… Якщо його перезапускали — підключіть кабелем на кілька секунд.`:'Підключіть телефон кабелем один раз — програма ввімкне Wi‑Fi.';
   $('startBtn').disabled=s.running||!s.work||p.state!=='device';$('stopBtn').disabled=!s.running;$('reBtn').disabled=!s.running;
   $('runState').innerHTML=s.running?'<span class="good">● Бекап працює</span> — прогрес на сторінці «Прогрес»':s.work?'Зупинено':'Спершу додайте папки з фото на сторінці <a href="/files">«Файли»</a>';
   done('n3',s.running);$('ctlRow').style.display=s.running?'none':'';$('runHint').style.display=s.running?'':'none';$('stateDir').textContent='Дані програми: '+s.state_dir;
-  [...$('thSel').children].forEach(b=>b.classList.toggle('on',b.dataset.th===(s.theme||'apple')));
   $('lanUrl').innerHTML=s.lan_url?`Прогрес на iPhone чи іншому телефоні в цій Wi‑Fi мережі (лише перегляд): <b translate="no" style="user-select:all">${s.lan_url}</b>`+(s.lan_qr?`<div style="margin-top:8px;display:flex;gap:12px;align-items:center"><div style="flex:none;width:132px;height:132px;border-radius:8px;overflow:hidden;line-height:0">${s.lan_qr}</div><span>Наведіть камеру iPhone на код — відкриється прогрес. Потім «Поділитися» → «На початковий екран».</span></div>`:''):'';}
 try{const pl=localStorage.getItem('pbSetup');if(pl)tick(JSON.parse(pl)).catch(()=>{});}catch(e){}
 tick();setInterval(tick,2000);
 $('wifiOn').onchange=e=>post('/api/wifi',{on:e.target.checked});
-$('thSel').onclick=async e=>{const b=e.target.closest('[data-th]');if(!b)return;await fetch('/api/theme',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:b.dataset.th})});location.reload();};
 </script></body></html>

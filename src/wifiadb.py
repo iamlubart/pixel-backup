@@ -96,6 +96,13 @@ def _usb_slow(adb, serial, manage):
     return bool(l and l[1] < 480)
 
 
+def _pixels(adb, usb):
+    import preflight
+    m = {l.split()[0]: re.search(r"model:(\S+)", l) for l in _run(adb, "devices", "-l").splitlines()[1:] if l.strip()}
+    px = [s for s in usb if m.get(s) and preflight.tier(m[s].group(1).replace("_", " "))]
+    return px if len(px) == 1 else []
+
+
 def pick(adb, state, manage=True):
     """Повертає (serial, "usb"|"wifi") підключеного телефона або (None, None). manage=True — рушій:
     вмикає мережевий режим і перепідключається; сторінки лише читають стан."""
@@ -105,10 +112,16 @@ def pick(adb, state, manage=True):
     net = [s for s, st in devs if st == "device" and ":" in s]
     # Інший Android (джерело фото) може бути підключений одночасно — працюємо лише з Pixel для бекапу.
     known = info(state)
+    src = set((_cfg(state).get("android") or {}).get("serials") or [])   # з них лише забираємо фото
+    usb = [s for s in usb if s not in src]
     if known.get("serial") and usb:
         usb = [s for s in usb if s == known["serial"]]
+    elif len(usb) > 1:                 # кілька телефонів, а який із них для бекапу — ще не знаємо: беремо єдиний Pixel
+        usb = _pixels(adb, usb)
     if known.get("ip") and net:
         net = [s for s in net if s.split(":")[0] == known["ip"]]
+    elif not known.get("ip"):
+        net = []      # адреси Pixel ще не знаємо — чужий телефон по мережі не беремо
     if usb and on and manage:
         _ensure_tcpip(adb, usb[0], state)
     if not usb and not net and on and manage:

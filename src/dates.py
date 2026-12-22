@@ -98,7 +98,10 @@ def atoms(f, start, end):
         size, typ = struct.unpack(">I4s", h)
         hdr = 8
         if size == 1:
-            size = struct.unpack(">Q", f.read(8))[0]; hdr = 16
+            big = f.read(8)
+            if len(big) < 8:
+                return
+            size = struct.unpack(">Q", big)[0]; hdr = 16
         elif size == 0:
             size = end - pos
         if size < hdr:
@@ -141,6 +144,33 @@ def video_date(path):
     return None, None
 
 
+def is_live_video(path):
+    """Чи відео поруч з однойменним фото — справді частина Live Photo, а не окремий ролик з обкладинкою.
+    Live Photo триває до ~3 с і зазвичай має позначку Apple content.identifier."""
+    try:
+        size = os.path.getsize(path)
+        if size > 60 << 20:
+            return False
+        with open(path, "rb") as f:
+            for typ, s, e in atoms(f, 0, size):
+                if typ == b"moov" and e - s <= 64 << 20:
+                    f.seek(s)
+                    data = f.read(e - s)
+                    if b"com.apple.quicktime.content.identifier" in data:
+                        return True
+                    i = data.find(b"mvhd")
+                    if i == -1:
+                        return False
+                    if data[i + 4] == 1:
+                        ts, dur = struct.unpack_from(">IQ", data, i + 24)
+                    else:
+                        ts, dur = struct.unpack_from(">II", data, i + 16)
+                    return bool(ts) and dur / ts <= 4.5
+    except (OSError, ValueError, struct.error):
+        pass
+    return False           # не впевнені — краще забекапити зайве відео, ніж загубити потрібне
+
+
 # ---------- очікувана дата: з назви або з папки ----------
 NAME_PATTERNS = [
     (re.compile(r"(20\d\d|19\d\d)[-_.]?(\d\d)[-_.]?(\d\d)[ _T-]?(\d\d)[-_.:]?(\d\d)[-_.:]?(\d\d)"), 6),
@@ -156,10 +186,10 @@ def name_date(base):
                 return datetime(*map(int, m.groups()[:n]))
             except ValueError:
                 pass
-    m = re.search(r"(1[3-7]\d{8})(?!\d)", base)  # unix-час, напр. RPReplay_Final1686852407
+    m = re.search(r"(1[3-9]\d{8})(?!\d)", base)  # unix-час, напр. RPReplay_Final1686852407
     if m:
         d = datetime.fromtimestamp(int(m.group(1)))
-        if 2012 <= d.year <= 2027:
+        if 2012 <= d.year <= datetime.now().year + 1:
             return d
     return None
 
@@ -176,7 +206,7 @@ def near(d, ym, months=1):
 
 
 def plausible(d):
-    return d is not None and 1995 <= d.year <= 2027
+    return d is not None and 1995 <= d.year <= datetime.now().year + 1
 
 
 def check(row):
@@ -195,7 +225,7 @@ def check(row):
             meta, how = exif_date(src, 2 << 20), "exif"
         elif ext in (".mov", ".mp4", ".m4v", ".3gp"):
             meta, how = video_date(src)
-    except (OSError, ValueError):
+    except (OSError, ValueError, struct.error, OverflowError):
         meta = None
     fmt = lambda d: d.strftime("%Y-%m-%d %H:%M:%S") if d else ""
     if plausible(meta):
