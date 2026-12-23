@@ -79,6 +79,7 @@ PHOTOS = "com.google.android.apps.photos"
 BATCH_BYTES = int(float(os.environ.get("BATCH_BYTES", "2000000000")))
 IDLE_PHONE = threading.Event()
 QUEUE_EMPTY = threading.Event()   # у черзі нічого немає, чекаємо нових файлів
+IDLE_TICK = [0.0]               # коли копіювальник востаннє перевіряв порожню чергу
 QUEUE_END = threading.Event()     # копіювальник пройшов усю чергу (а не зупинився через збій)
 RESTING = threading.Event()       # і телефон усе вивантажив: не чіпаємо його екран, хай спить
 HANDOVER_BYTES = int(os.environ.get("HANDOVER_BYTES", "200000000"))
@@ -990,6 +991,7 @@ def _copier(todo, q):
                 if not told[0]:
                     log("Усе з черги вивантажено. Чекаю нових файлів з iPhone…")
                     told[0] = True
+                IDLE_TICK[0] = time.time()
                 QUEUE_EMPTY.set()
                 stop.wait(60)
                 continue
@@ -1586,6 +1588,9 @@ def main():
         try:
             item = q.get(timeout=30)
         except queue.Empty:
+            # простій: живі обидва потоки — подаємо сигнал сторожу (якщо копіювальник завис, сигналу не буде)
+            if RESTING.is_set() and time.time() - IDLE_TICK[0] < 300:
+                beat()
             if filled:
                 purge_deleted()
                 fill_live()

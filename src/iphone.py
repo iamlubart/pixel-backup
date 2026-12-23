@@ -714,6 +714,40 @@ def restart():
     _wake.set()
 
 
+def _visible():
+    """Які iPhone система бачить цієї миті. Лише локальний запит до usbmuxd — самого телефона не турбує."""
+    if not available():
+        return set()
+    from pymobiledevice3.usbmux import list_devices
+    loop = asyncio.new_event_loop()
+    try:
+        return {d.serial for d in loop.run_until_complete(asyncio.wait_for(_aw(list_devices()), 5))}
+    except Exception:
+        return set()
+    finally:
+        loop.close()
+
+
+def _wait(ids, secs):
+    """Пауза між перевірками. По Wi‑Fi iPhone з'являється у списку системи лише на кілька секунд,
+    тому поки зв'язку немає, дивимось у список кожні 3 с і пробуємо, щойно він там є."""
+    end = time.time() + secs
+    while time.time() < end:
+        lost = [u for u in ids if (PH.get(u) or {}).get("failed")]
+        if _wake.wait(min(3 if lost else secs, max(0.1, end - time.time()))):
+            return True
+        now = time.time()
+        lost = [u for u in lost if now - PH[u].get("at", 0) >= PH[u].get("gap", 3)]
+        seen = _visible() if lost else ()
+        hit = [u for u in lost if u in seen]
+        for u in hit:
+            # видно, але не з'єднується (напр. без «Довіряти») — пробуємо дедалі рідше
+            PH[u].update(next=0, gap=min(RETRY, PH[u].get("gap", 3) * 2))
+        if hit:
+            return False
+    return False
+
+
 def start_loop(get_cfg, state, log, on_new):
     """Фоновий цикл: вибрані телефони по черзі, кожен раз на 30 хв (або одразу після «Перевірити зараз»).
     Телефон без зв'язку пробуємо частіше, решти це не затримує."""
@@ -734,11 +768,12 @@ def start_loop(get_cfg, state, log, on_new):
                          next=now + (RETRY if ST.get("failed") else 600 if ST.get("warn") or ST.get("soon") else EVERY))
                 if not ST.get("failed"):
                     p["ok_at"] = now
+                    p.pop("gap", None)
                 if new:
                     NEWS.append((ST.get("device") or "iPhone", new))
                 if _wake.is_set():
                     break
             wait = min([PH[u].get("next", 0) - time.time() for u in ids if u in PH] or [EVERY])
-            force = _wake.wait(max(5, min(EVERY, wait)))
+            force = _wait(ids, max(5, min(EVERY, wait)))
             _wake.clear()
     threading.Thread(target=loop, daemon=True).start()

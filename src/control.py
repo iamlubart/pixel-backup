@@ -394,12 +394,16 @@ def _last_sign():
 
 def _wait_alive(proc):
     """Чекає завершення run.py; якщо він завис (довго мовчить) — зупиняє його, щоб сторож запустив наново."""
-    started = time.time()
+    started = seen = time.time()
     while True:
         try:
             return proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             pass
+        now = time.time()
+        if now - seen > 120:      # комп’ютер спав — сон не рахуємо як зависання
+            started = now
+        seen = now
         if not ENGINE["want"]:
             continue
         quiet = time.time() - max(_last_sign(), started)
