@@ -70,7 +70,7 @@ def load_work():
 
 def adb(*args, timeout=8):
     try:
-        r = subprocess.run([control.find_adb() or ADB, *args], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([control.find_adb() or ADB, *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
         return r.stdout
     except Exception:
         return ""
@@ -640,7 +640,7 @@ def status():
         "disconnected_since": disconnected_at,
         "total": total, "done": len(done),
         "total_bytes": total_bytes, "done_bytes": done_bytes,
-        "skip": w["skip"], "nas_left": nas_left, "kinds": kinds,
+        "build": getattr(globals().get("control"), "BUILD", ""), "skip": w["skip"], "nas_left": nas_left, "kinds": kinds,
         "current": cur, "stage": stage, "throughput": throughput, "eta": eta,
         "batches_done": len(finished_batches),
         "rates": [{"t": t, "kb": kb} for t, kb in rates[-240:]],
@@ -1065,6 +1065,7 @@ $('rest').addEventListener('click',async e=>{const b=e.target.closest('button[da
 
 async function tick(pre){
   let s=pre;if(!s){try{s=await (await fetch('/api/status')).json();}catch(e){$('upd').textContent='Сервер сторінки не відповідає.';return;}
+    if(s.build){if(window.PBB&&PBB!==s.build){location.reload();return;}window.PBB=s.build;}
     try{localStorage.setItem('pbLast',JSON.stringify(s));}catch(e){}}
   // стан
   let st='Працює',col='var(--good)';
@@ -1633,6 +1634,7 @@ class H(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    allow_reuse_address = os.name != "nt"     # на Windows із цим прапором два сервери зайняли б один порт
     request_queue_size = 128
 
 

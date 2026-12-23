@@ -186,6 +186,7 @@ td.act button.rm:hover{color:var(--bad)!important}td.act button.rm.back:hover{co
     <details id="phOpts"><summary>Налаштування</summary>
       <label class="wf"><input type="checkbox" id="phLive"><span class="tg"></span><span><b>Без відео живих фото</b><br><span class="muted">Фото бекапиться завжди, коротке відео до нього — ні.</span></span></label>
       <label class="wf"><input type="checkbox" id="phDups"><span class="tg"></span><span><b>Пропускати те, що вже є в бекапі</b><br><span class="muted">Та сама назва і розмір уже є у ваших папках.</span></span></label>
+      <label class="wf"><input type="checkbox" id="phGoogle"><span class="tg"></span><span><b>Без фото, завантажених з Google Фото</b><br><span class="muted">Те, що ви зберегли на iPhone з програми Google Фото, вже є в хмарі.</span></span></label>
       <div id="phMonthsW"><p class="muted" style="margin:12px 0 6px">Місяці на iPhone: зніміть позначку, щоб не бекапити.</p>
       <div class="mlist" id="iphMonths"></div>
       <div class="row" style="margin-top:10px"><button title="Зберігає в «Завантаження» текстовий файл з усіма фото й відео з iPhone: місяць, розмір і що з кожним файлом." onclick="spost('/api/iphone/export')">Зберегти список файлів iPhone</button><span class="muted">з позначкою, що з кожним файлом</span></div>
@@ -256,13 +257,17 @@ let SRCLEFT={};
 function renderSrc(){const L=window.LASTSRC||[];
   const fin=x=>{const v=SRCLEFT[x.path.replace(/\/+$/,'')];return v&&v[0]<=0&&v[1]>0;};
   const vis=L.filter(x=>!fin(x)),nd=L.length-vis.length;
-  $('src').innerHTML=(vis.map(x=>{const parts=x.path.replace(/\/+$/,'').split('/'),nm=parts.pop()||x.path,par=parts.slice(-2).join('/');
-    return `<li><code translate="no" title="${esc(x.path)}"><b style="font-weight:600">${esc(nm)}</b>${par?`<small class="muted" style="margin-left:6px">${esc(par)}</small>`:''}</code>${x.ok?'':'<span class="bad">недоступна</span>'}<button title="Прибирає папку зі списку бекапу. Самі файли на диску не видаляються." onclick='spost("/api/remove",{path:${JSON.stringify(x.path)}})'>прибрати</button></li>`}).join('')
+  $('src').innerHTML=(vis.map(x=>{const parts=x.path.replace(/[\\/]+$/,'').split(/^\//.test(x.path)?'/':/[\\/]+/),nm=parts.pop()||x.path,par=parts.slice(-2).join('/');
+    return `<li><code translate="no" title="${esc(x.path)}"><b style="font-weight:600">${esc(nm)}</b>${par?`<small class="muted" style="margin-left:6px">${esc(par)}</small>`:''}</code>${x.ok?'':'<span class="bad">недоступна</span>'}<button title="Прибирає папку зі списку бекапу. Самі файли на диску не видаляються." onclick='spost("/api/remove",{path:${esc(JSON.stringify(x.path)).replace(/'/g,'&#39;')}})'>прибрати</button></li>`}).join('')
     ||(L.length?'':'<li class="muted">Папок ще немає</li>'))+(nd?`<li class="muted" style="background:none;padding-left:0">Вивантажені папки прибрано зі списку: ${nd}</li>`:'');}
 async function api(p,body){const r=await fetch(p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});return r.json();}
 function pct(d,a){return a?Math.floor(d/a*1000)/10:100}
-async function load(path){
+let LSEQ=0,LKEY='';
+const setH=(el,h)=>{if(el._h!==h){el._h=h;el.innerHTML=h;}};      // без змін — не перемальовуємо (кнопка під курсором не зникає)
+async function load(path,auto){
+  const seq=auto?LSEQ:++LSEQ;if(!auto)$('dirs')._h=null;
   const q=path?'?path='+encodeURIComponent(path):'';const t=await api('/api/files/tree'+q);
+  if(seq!==LSEQ)return;      // поки чекали, відкрили іншу папку
   SRCLEFT=t.src_left||{};renderSrc();
   cur=t.path;prio=(t.priority||[]).filter(p=>p!=='@photos');PHF=(t.priority||[]).includes('@photos');
   $('phFirst').className=PHF?'on':'';const T=Object.assign({},t.total||t.stat);T.files-=T.skip;T.bytes-=T.skip_bytes||0;   // пропущене на прохання користувача не рахуємо
@@ -281,20 +286,25 @@ async function load(path){
   // повністю вивантажені папки ховаємо зі списку (вони й далі враховуються — нічого не забувається), показ — кнопкою
   const fin=d=>d.done>0&&d.files-d.done-d.skip<=0&&!d.offline;
   const all=t.dirs.filter(d=>!gone(d)),nDone=all.filter(fin).length,vis=SHOWDONE?all:all.filter(d=>!fin(d));
-  $('dirs').innerHTML=(vis.map(d=>row(d.name,d.path,d,true,d.offline)).join('')+(t.loose?row('файли прямо в цій папці',null,t.loose,false):'')||
+  setH($('dirs'),(vis.map(d=>row(d.name,d.path,d,true,d.offline)).join('')+(t.loose?row('файли прямо в цій папці',null,t.loose,false):'')||
     `<tr><td class="muted" colspan="5">${nDone?'Усі папки тут уже вивантажено.':'Папок немає'}</td></tr>`)+
-    (nDone?`<tr><td colspan="5" style="padding-top:10px"><button id="doneTog" class="dtog2">${SHOWDONE?'▾ Сховати вивантажені папки':`▸ Показати вивантажені папки (${N(nDone)})`}</button></td></tr>`:'');
+    (nDone?`<tr><td colspan="5" style="padding-top:10px"><button id="doneTog" class="dtog2">${SHOWDONE?'▾ Сховати вивантажені папки':`▸ Показати вивантажені папки (${N(nDone)})`}</button></td></tr>`:''));
   const PL=t.prio_left||{},hid=prio.filter(p=>!t.dirs.some(d=>d.path===p)&&(PL[p]==null||PL[p]>0));
   $('prio').innerHTML=hid.length?'<span class="muted" style="background:none;padding-left:0">Першочергові:</span>'+hid.map(p=>`<span title="${esc(p)}"><i translate="no" style="font-style:normal">${esc(p.split('/').slice(-2).join('/'))}</i><button title="Прибрати цю папку з пріоритету. Файли не видаляються." data-prio="${esc(p)}">✕</button></span>`).join(''):'';
 
-  off=0;files();
+  const key=[T.files,T.done,T.bytes,t.unsure].join();
+  if(auto){if(key!==LKEY){LKEY=key;files();dLoad();}return;}
+  LKEY=key;off=0;files();
 }
+// цифри, папки й список оновлюються самі, поки сторінка відкрита
+setInterval(()=>{if(!document.hidden&&!PBUSY&&!unT)load(cur,true).catch(()=>{});},10000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!PBUSY&&!unT)load(cur,true).catch(()=>{});});
 const PG=10;let total=0;
 async function files(){
   const r=await api(`/api/files/list?path=${encodeURIComponent(which=='unsure'?'/':cur)}&which=${which}&offset=${off}&limit=${PG}`);
-  total=r.total;
+  total=r.total;if(off&&off>=total){off=Math.max(0,(Math.ceil(total/PG)-1)*PG);return files();}
   $('fSum').textContent=r.total?`${N(r.total)} ${which=='todo'?'не вивантажено':which=='done'?'вивантажено':which=='unsure'?'без підтвердження':'файлів'} · ${B(r.bytes)}`:(which=='todo'?'Усе з цієї папки вже вивантажено.':'Файлів немає.');
-  $('files').innerHTML=r.items.map(f=>`<tr><td class="fn" translate="no" title="${esc(f.rel)}">${esc(f.name)}</td><td class="p hide-s" translate="no" title="${esc(f.rel)}">${esc(f.rel.slice(0,Math.max(0,f.rel.lastIndexOf('/'))))}</td><td class="num">${B(f.size)}</td><td style="text-align:right">${which=='todo'&&f.status=='todo'?'':`<span class="tag ${f.status}">${ST[f.status]||f.status}</span>`}</td></tr>`).join('');
+  setH($('files'),r.items.map(f=>`<tr><td class="fn" translate="no" title="${esc(f.rel)}">${esc(f.name)}</td><td class="p hide-s" translate="no" title="${esc(f.rel)}">${esc(f.rel.slice(0,Math.max(0,f.rel.lastIndexOf('/'))))}</td><td class="num">${B(f.size)}</td><td style="text-align:right">${which=='todo'&&f.status=='todo'?'':`<span class="tag ${f.status}">${ST[f.status]||f.status}</span>`}</td></tr>`).join(''));
   const pages=Math.max(1,Math.ceil(total/PG)),pg=Math.floor(off/PG);
   $('pager').style.display=total>PG?'':'none';
   $('pRange').max=pages-1;$('pRange').value=pg;
@@ -375,13 +385,15 @@ const gb=b=>b>=1e12?(b/1e12).toFixed(2)+' ТБ':(b/1e9).toFixed(1)+' ГБ';
 const MN=['січ','лют','бер','кві','тра','чер','лип','сер','вер','жов','лис','гру'];
 async function spost(p,d){$('smsg').textContent='';try{const r=await(await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})})).json();
   if(r.msg)$('smsg').innerHTML=`<span class="${r.ok?'good':'bad'}">${esc(r.msg)}</span>`;}catch(e){} stick();}
-async function stick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup')).json()}catch(e){return}try{localStorage.setItem('pbSetup',JSON.stringify(s))}catch(e){}}
+let SLOST=0;
+async function stick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup')).json()}catch(e){if(++SLOST>2)$('smsg').innerHTML='<span class="bad">Програма не відповідає</span>';return}if(SLOST>2)$('smsg').textContent='';SLOST=0;if(s.build){if(window.PBB&&PBB!==s.build){location.reload();return;}window.PBB=s.build;}try{localStorage.setItem('pbSetup',JSON.stringify(s))}catch(e){}}
   {const I=s.iphone||{},A=s.android||{},P=s.phones||[],ps=s.phone_sync||{},on=!!s.phones_on;
    $('iphNo').style.display=I.available?'none':'';$('iphInst').disabled=!!I.installing;$('iphInstMsg').textContent=I.available?'':(I.msg||'');
    if(document.activeElement!==$('phOn'))$('phOn').checked=on;
    if(document.activeElement!==$('phLive'))$('phLive').checked=I.skip_live!==false;
    if(document.activeElement!==$('srcLive'))$('srcLive').checked=I.skip_live!==false;
    if(document.activeElement!==$('phDups'))$('phDups').checked=I.skip_dups!==false&&A.skip_dups!==false;
+   if(document.activeElement!==$('phGoogle'))$('phGoogle').checked=I.skip_google!==false;
    const GB=b=>(b/1e9).toFixed(1).replace('.',',')+' ГБ',hm=t=>new Date(t*1000).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'});
    const state=x=>{const l=x.link==='usb'?'кабель':x.link==='wifi'?'Wi‑Fi':'';
      if(x.trusted===false)return [x.kind==='iphone'?'натисніть «Довіряти» на iPhone':'дозвольте налагодження на телефоні',1];
@@ -406,7 +418,7 @@ async function stick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup')
    $('phMonthsW').style.display=(I.months||[]).length?'':'none';
    if(!$('iphMonths').contains(document.activeElement)){
     $('iphMonths').innerHTML=(I.months||[]).map(m=>{const [y,mm]=m.month.split('-');const n2=MN[+mm-1]?MN[+mm-1]+' '+y:m.month;
-      return `<label><input type="checkbox" data-m="${m.month}" ${m.off_month?'':'checked'}><span><b>${n2}</b> · ${m.n} файлів · ${(m.bytes/1e9).toFixed(1)} ГБ</span></label>`}).join('');}
+      return `<label><input type="checkbox" data-m="${m.month}" ${m.off_month?'':'checked'}><span><b>${n2}</b> · ${m.n} файлів · ${m.bytes<1e8?Math.max(1,Math.round(m.bytes/1e6))+' МБ':(m.bytes/1e9).toFixed(1)+' ГБ'}</span></label>`}).join('');}
   }
   window.LASTSRC=s.sources;renderSrc();
   const sc=s.scan;$('scanBtn').disabled=sc.busy||!s.sources.length||s.running;
@@ -419,10 +431,11 @@ phProbe();setInterval(()=>{if(!document.hidden)phProbe()},30000);$('phFind').onc
 $('phOn').onchange=e=>{e.target.blur();spost('/api/phones',{on:e.target.checked});};
 $('phList').onclick=e=>{const b=e.target.closest('button[data-hide]');if(b){e.preventDefault();$('phList')._h=null;spost('/api/phones',{hide:b.dataset.hide});}};
 $('phList').onchange=e=>{const c=e.target.closest('input[data-id]');if(c){$('phList')._h=null;spost('/api/phones',{kind:c.dataset.k,id:c.dataset.id,on:c.checked});}};
-$('phLive').onchange=e=>{$('srcLive').checked=e.target.checked;spost('/api/iphone',{skip_live:e.target.checked});};
-$('srcLive').onchange=e=>{$('phLive').checked=e.target.checked;spost('/api/iphone',{skip_live:e.target.checked});};
-$('phDups').onchange=e=>spost('/api/phones/dups',{on:e.target.checked});
+$('phLive').onchange=e=>{e.target.blur();$('srcLive').checked=e.target.checked;spost('/api/iphone',{skip_live:e.target.checked});};
+$('srcLive').onchange=e=>{e.target.blur();$('phLive').checked=e.target.checked;spost('/api/iphone',{skip_live:e.target.checked});};
+$('phDups').onchange=e=>{e.target.blur();spost('/api/phones/dups',{on:e.target.checked});};
+$('phGoogle').onchange=e=>{e.target.blur();spost('/api/iphone',{skip_google:e.target.checked});};
 $('phSync').onclick=()=>spost('/api/phones/sync');
 $('phRe').onclick=()=>spost('/api/phones/restart');
-$('iphMonths').onchange=e=>{const c=e.target.closest('input[data-m]');if(c)spost('/api/iphone',{month:c.dataset.m,include:c.checked});};
+$('iphMonths').onchange=e=>{const c=e.target.closest('input[data-m]');if(c){c.blur();spost('/api/iphone',{month:c.dataset.m,include:c.checked});}};
 </script></body></html>

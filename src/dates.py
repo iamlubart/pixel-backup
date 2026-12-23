@@ -195,7 +195,7 @@ def name_date(base):
 
 
 def folder_month(key):
-    m = re.search(r"/(20\d\d|19\d\d)/(\d\d)/", key)
+    m = re.search(r"/(20\d\d|19\d\d)/(\d\d)/", key.replace("\\", "/"))
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 

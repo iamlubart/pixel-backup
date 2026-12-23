@@ -122,6 +122,7 @@ async function post(p,d){$('msg').textContent='';try{const r=await(await fetch(p
   if(r.msg)$('msg').innerHTML=`<span class="${r.ok?'good':'bad'}">${esc(r.msg)}</span>`;}catch(e){} tick();}
 function done(id,ok){const el=$(id);if(!el)return;if(!el.dataset.n)el.dataset.n=el.textContent;el.classList.toggle('ok',!!ok);el.textContent=ok?'✓':el.dataset.n;}
 async function tick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup')).json()}catch(e){$('phone').textContent='Програма не відповідає';return}
+  if(s.build){if(window.PBB&&PBB!==s.build){location.reload();return;}window.PBB=s.build;}
   try{localStorage.setItem('pbSetup',JSON.stringify(s))}catch(e){}}
   const p=s.phone,M={'no-adb':['ADB не встановлено','Натисніть «Встановити ADB» — програма завантажить його з сайту Google.','bad'],
     none:['Телефон не підключено','Підключіть Pixel кабелем або ввімкніть Wi‑Fi нижче.','bad'],unauthorized:['Дозвольте налагодження на телефоні','На екрані телефона натисніть «Дозволити».','warn'],
@@ -146,8 +147,8 @@ async function tick(pre){let s=pre;if(!s){try{s=await(await fetch('/api/setup'))
   $('startBtn').disabled=s.running||!s.work||p.state!=='device';$('stopBtn').disabled=!s.running;$('reBtn').disabled=!s.running;
   $('runState').innerHTML=s.running?'<span class="good">● Бекап працює</span> — прогрес на сторінці «Прогрес»':s.work?'Зупинено':'Спершу додайте папки з фото на сторінці <a href="/files">«Файли»</a>';
   done('n3',s.running);$('ctlRow').style.display=s.running?'none':'';$('runHint').style.display=s.running?'':'none';$('stateDir').textContent='Дані програми: '+s.state_dir;
-  $('lanUrl').innerHTML=s.lan_url?`Прогрес на iPhone чи іншому телефоні в цій Wi‑Fi мережі (лише перегляд): <b translate="no" style="user-select:all">${s.lan_url}</b>`+(s.lan_qr?`<div style="margin-top:8px;display:flex;gap:12px;align-items:center"><div style="flex:none;width:132px;height:132px;border-radius:8px;overflow:hidden;line-height:0">${s.lan_qr}</div><span>Наведіть камеру iPhone на код — відкриється прогрес. Потім «Поділитися» → «На початковий екран».</span></div>`:''):'';}
+  $('lanUrl').innerHTML=s.lan_url?`Прогрес на iPhone чи іншому телефоні в цій Wi‑Fi мережі (лише перегляд): <b translate="no" style="user-select:all">${esc(s.lan_name||s.lan_url)}</b>`+(s.lan_name?`<br><span>Якщо не відкривається:</span> <span translate="no" style="user-select:all">${esc(s.lan_url)}</span>`:'')+(s.lan_qr?`<div style="margin-top:8px;display:flex;gap:12px;align-items:center"><div style="flex:none;width:132px;height:132px;border-radius:8px;overflow:hidden;line-height:0">${s.lan_qr}</div><span>Наведіть камеру iPhone на код — відкриється прогрес. Потім «Поділитися» → «На початковий екран».</span></div>`:''):'';}
 try{const pl=localStorage.getItem('pbSetup');if(pl)tick(JSON.parse(pl)).catch(()=>{});}catch(e){}
 tick();setInterval(tick,2000);
-$('wifiOn').onchange=e=>post('/api/wifi',{on:e.target.checked});
+$('wifiOn').onchange=e=>{e.target.blur();post('/api/wifi',{on:e.target.checked});};
 </script></body></html>

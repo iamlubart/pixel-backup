@@ -47,7 +47,7 @@ def _run(args, serial=None, timeout=60):
     env.pop("ANDROID_SERIAL", None)
     cmd = [_adb()] + (["-s", serial] if serial else []) + list(args)
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env).stdout
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env).stdout
     except Exception:
         return ""
 
@@ -168,7 +168,7 @@ def _backup_index(state, dest, sub):
                 for l in f:
                     r = l.rstrip("\n").split("\t")
                     if len(r) >= 3 and r[2].isdigit() and (
-                            not r[0].startswith(f"./@android/{sub}/") if r[0].startswith("./@android/") else not r[1].startswith(dest + "/")):
+                            not r[0].startswith(f"./@android/{sub}/") if r[0].startswith("./@android/") else not r[1].startswith(os.path.join(dest, ""))):
                         have.add((os.path.basename(r[1]).lower(), int(r[2])))
         except OSError:
             pass
@@ -232,14 +232,22 @@ def _sync(state, cfg, log, on_rows):
             ST["msg"] = ST["warn"]; log("Android: " + ST["msg"])
             return 0
         todo = part
+    taken = {}                       # куди вже скопійовано: на комп'ютері A.JPG і a.jpg — той самий файл, на телефоні — різні
+    for k_, r_ in db.items():
+        if isinstance(r_, dict) and r_.get("path"):
+            taken[r_["path"].lower()] = k_
     total = sum(t[2] for t in todo)
     done_b, new, rows = 0, 0, []
     ST.update(copied=0, bytes=total, done_b=0, need_b=total)
     for key, path, size, mt in todo:
         if _abort.is_set():
             break
-        rel = os.path.relpath(path, "/sdcard")
-        local = os.path.join(dest, sub, rel)
+        rel = "/".join(plat.safe_name(x) for x in re.sub(r"^/sdcard/", "", path).split("/"))
+        base, ext = os.path.splitext(rel); n = 1
+        while taken.get(plat.lp(os.path.join(dest, sub, *rel.split("/"))).lower(), key) != key:
+            n += 1; rel = f"{base}_{n}{ext}"
+        local = plat.lp(os.path.join(dest, sub, *rel.split("/")))
+        taken[local.lower()] = key
         os.makedirs(os.path.dirname(local), exist_ok=True)
         tmp = local + ".part"
         ST.update(msg=f"Копіюю з {model}: {new + 1} з {len(todo)} ·", progress_at=time.time())

@@ -118,7 +118,7 @@ function frame(){
 }
 async function tick(){
   try{
-    const s=await (await fetch('/api/status',{cache:'no-store'})).json();last=Date.now();if(S&&S.since!==s.since)pts.length=0;S=s;
+    const s=await (await fetch('/api/status',{cache:'no-store'})).json();last=Date.now();if(s.build){if(window.PBB&&PBB!==s.build){location.reload();return;}window.PBB=s.build;}if(S&&S.since!==s.since)pts.length=0;S=s;
     if(!pts.length&&s.rates)s.rates.slice(-50).forEach(r=>pts.push({kb:r.kb}));
     const ph=s.phone||{},L=(s.current||{}).live;
     const up=!!(L&&s.running&&(L.rate||0)>5e4);
@@ -148,7 +148,8 @@ async function tick(){
     $('temp').textContent=ph.temp!=null?ph.temp.toFixed(0)+' °C':'—';
     $('link').textContent=ph.connected===false?'не підключено':ph.via==='usb'?'кабель':ph.via?'Wi‑Fi':'—';
   }catch(e){}
-  $('foot').textContent=last?'Оновлено '+new Date(last).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'Немає зв’язку з Mac';
+  const lost=Date.now()-last>20000;if(lost){$('pill').className='pill warn';$('pillT').textContent='Немає зв’язку';}
+  $('foot').textContent=last&&lost?'Немає зв’язку з Mac · дані за '+new Date(last).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'}):last?'Оновлено '+new Date(last).toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'Немає зв’язку з Mac';
 }
 tick();setInterval(tick,5000);requestAnimationFrame(frame);
 </script></body></html>

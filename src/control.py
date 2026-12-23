@@ -100,7 +100,7 @@ def install_adb():
         z = os.path.join(STATE, "platform-tools.zip")
         try:
             import urllib.request, zipfile
-            with urllib.request.urlopen(PT_URL, timeout=600) as r, open(z, "wb") as f:
+            with urllib.request.urlopen(PT_URL, timeout=600, context=plat.https_context()) as r, open(z, "wb") as f:
                 shutil.copyfileobj(r, f)
             with zipfile.ZipFile(z) as zf:
                 zf.extractall(STATE)
@@ -124,7 +124,7 @@ def phone_state():
     if not adb:
         return {"adb": None, "state": "no-adb"}
     try:
-        out = plat.run([adb, "devices", "-l"], capture_output=True, text=True, timeout=15).stdout
+        out = plat.run([adb, "devices", "-l"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15).stdout
     except Exception:
         return {"adb": adb, "state": "error"}
     src = set((load_cfg().get("android") or {}).get("serials") or [])
@@ -145,7 +145,7 @@ def phone_state():
     if st == "device":
         def sh(c):
             try:
-                return plat.run([adb, "shell", c], capture_output=True, text=True, timeout=15).stdout.strip()
+                return plat.run([adb, "shell", c], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15).stdout.strip()
             except Exception:
                 return ""
         d["model"] = sh("getprop ro.product.model")
@@ -166,7 +166,7 @@ def add_source(path):
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isdir(path):
         return "Папку не знайдено"
-    if any(s["path"] == path for s in c["sources"]):
+    if any(plat.fold(s["path"]) == plat.fold(path) for s in c["sources"]):
         return "Ця папка вже в списку"
     labels = {s["label"] for s in c["sources"]}
     base = os.path.basename(path) or "root"
@@ -182,6 +182,23 @@ def remove_source(path):
     c = load_cfg()
     c["sources"] = [s for s in c["sources"] if s["path"] != path]
     save_cfg(c)
+
+
+def _build_id():
+    """Відбиток файлів програми: змінився — відкриті сторінки перечитують себе самі."""
+    import hashlib
+    h = hashlib.md5()
+    for d in (HERE, os.path.join(HERE, "assets")):
+        try:
+            for n in sorted(os.listdir(d)):
+                if n.endswith((".py", ".html", ".js", ".css", ".json")):
+                    h.update(n.encode()); h.update(open(os.path.join(d, n), "rb").read())
+        except OSError:
+            pass
+    return h.hexdigest()[:12]
+
+
+BUILD = _build_id()
 
 
 # ---------- сканування ----------
@@ -201,6 +218,7 @@ def page(html):
         tag += '<link rel="stylesheet" href="/assets/theme-apple.css">'
     if th == "minimal":
         tag += '<link rel="stylesheet" href="/assets/theme-minimal.css">' 
+    tag += '<link rel="icon" href="/assets/logo.png">'      # іконка вікна на Windows
     tag += '<script src="/assets/fixed.js"></script>'   # фіксована розкладка: масштабується, а не розповзається
     html = html.replace("</head>", tag + "</head>", 1)
     return html.encode("utf-8")
@@ -246,7 +264,7 @@ def scan_sources():
         old = read_rows(WORK)
         other = {r[1] for n in ("extra.tsv", "takeout.tsv") for r in read_rows(os.path.join(STATE, n))}
         import unicodedata
-        nfc = lambda x: unicodedata.normalize("NFC", x)   # «ї» у назвах буває записана двома способами
+        nfc = lambda x: plat.fold(unicodedata.normalize("NFC", plat.plain(x)))   # «ї» у назвах буває записана двома способами
         rows = [r[:4] for r in old]
         at = {nfc(r[1]): r for r in rows}          # шлях -> останній рядок цього файлу
         known = {nfc(x) for x in other}
@@ -266,7 +284,7 @@ def scan_sources():
                 if not os.path.isdir(root):
                     off.append(os.path.basename(root) or root)
                     continue
-                for dp, dns, fns in os.walk(root, onerror=denied):
+                for dp, dns, fns in os.walk(plat.lp(root, always=True), onerror=denied):
                     dns[:] = sorted(d for d in dns if not d.startswith((".", "@", "#", "$")) and d not in SYS_DIRS
                                     and not d.endswith((".photoslibrary", ".fcpbundle")))
                     stems = {os.path.splitext(f)[0].lower() for f in fns
@@ -277,7 +295,7 @@ def scan_sources():
                         ext = os.path.splitext(fn)[1].lower()
                         if ext not in MEDIA_EXT:
                             continue
-                        p = os.path.join(dp, fn)
+                        p = plat.lp(plat.plain(os.path.join(dp, fn)))
                         try:
                             size = os.path.getsize(p)
                             p.encode("utf-8")
@@ -289,7 +307,7 @@ def scan_sources():
                         if re.search(r"[\t\r\n]", p):       # у списку файлів ці знаки — роздільники
                             odd += 1
                             continue
-                        rel = os.path.relpath(p, root)
+                        rel = os.path.relpath(plat.plain(p), root).replace(os.sep, "/")
                         was = at.get(nfc(p))
                         if was:
                             if was[2] != str(size):
@@ -857,7 +875,7 @@ def stop():
     adb_path = find_adb()
     if adb_path:   # лише копіювання цієї програми (її adb), а не інших копій програми на цьому комп'ютері
         import re as _re
-        plat.kill_procs(_re.escape(adb_path) + r" push .* /sdcard/NASstage/")
+        plat.kill_procs(_re.escape(adb_path) + r"\"? push .* /sdcard/NASstage/")
     # незавершена частина на телефоні: прибрати одразу, щоб не займала місце (після старту вона перекопіюється)
     try:
         import wifiadb
@@ -874,7 +892,7 @@ def setup_state():
     srcs = [dict(s, ok=os.path.isdir(s["path"])) for s in c["sources"]]
     return {"sources": srcs, "scan": SCAN, "adb_job": ADB_JOB, "phone": phone_state(),
             "work": os.path.exists(WORK), "running": is_running(), "state_dir": STATE,
-            "iphone": _iphone_state(c), "android": _android_state(c), "temp": TEMP, "phones": phones_state(c), "phones_on": bool(phone_sync()), "phone_sync": phone_sync(), "lan_url": lan_url(), "lan_qr": _lan_qr(),
+            "build": BUILD, "iphone": _iphone_state(c), "android": _android_state(c), "temp": TEMP, "phones": phones_state(c), "phones_on": bool(phone_sync()), "phone_sync": phone_sync(), "lan_url": lan_url(), "lan_name": lan_name_url(), "lan_qr": _lan_qr(),
             "theme": c.get("theme", "classic"), "preflight": _preflight_state()}
 
 
@@ -884,15 +902,33 @@ def _preflight_state():
     return {"busy": PF["busy"], "at": p.get("at"), "checks": p.get("checks") or [], "account": p.get("seen_account"), "version": p.get("version")}
 
 
+_NAME = {"t": 0, "v": None, "busy": False}
+
+
+def lan_name_url():
+    """Адреса з назвою комп'ютера: не змінюється разом з IP, тож іконка на телефоні працює й далі. None — назви в мережі не видно."""
+    def find():
+        try:
+            _NAME["v"] = plat.local_name()
+        finally:
+            _NAME.update(t=time.time(), busy=False)
+    if time.time() - _NAME["t"] > 60 and not _NAME["busy"]:      # пошук назви може тривати секунди — сторінка не чекає довго
+        _NAME["busy"] = True
+        t = threading.Thread(target=find, daemon=True); t.start()
+        if not _NAME["t"]:
+            t.join(2)
+    return f"http://{_NAME['v']}:{os.environ.get('PB_LAN_PORT', '8778')}" if _NAME["v"] and lan_url() else None
+
+
 def _lan_qr():
-    u = lan_url()
-    if not u:
-        return None
-    try:
-        import qr
-        return qr.svg(u, px=4)
-    except Exception:
-        return None
+    import qr
+    for u in (lan_name_url(), lan_url()):       # надто довга назва не влазить у код — тоді цифрова адреса
+        try:
+            if u:
+                return qr.svg(u, px=4)
+        except Exception:
+            pass
+    return None
 
 
 def lan_url():
@@ -915,11 +951,19 @@ def _android_state(c):
                 skip_live=(c.get("iphone") or {}).get("skip_live", True))
 
 
+def _shown_index(c):
+    """Файли iPhone для сторінки: без телефонів, прибраних кнопкою «Прибрати»."""
+    import iphone
+    gone = {iphone.tag_of(STATE, u) for u in c.get("hidden_phones") or [] if u in iphone._known(STATE)}
+    return [e for e in iphone.load_index(STATE) if e.get("tag", "") not in gone]
+
+
 def _iphone_state(c):
     import iphone
     ic = c.get("iphone") or {}
     months = {}
-    for e in iphone.load_index(STATE):
+    idx = _shown_index(c)
+    for e in idx:
         m = months.setdefault(e["month"], {"month": e["month"], "n": 0, "bytes": 0})
         m["n"] += 1; m["bytes"] += e["size"]
         m[e["status"]] = m.get(e["status"], 0) + 1
@@ -927,7 +971,6 @@ def _iphone_state(c):
     ml = sorted(months.values(), key=lambda m: m["month"], reverse=True)
     for m in ml:
         m["off_month"] = m["month"] in ex
-    idx = iphone.load_index(STATE)
     if idx:   # разом по всіх iPhone
         iphone.ST.update(files=len(idx), total_bytes=sum(e["size"] for e in idx), counts=iphone._counts(idx))
     return dict(iphone.ST, available=iphone.available(), months=ml,
@@ -957,8 +1000,8 @@ def _iphone_skip_sync(ic):
 def iphone_export():
     import iphone
     names = {"new": "нове — ще не скопійовано", "copied": "скопійовано на диск (у черзі / вивантажено)",
-             "dup": "уже є в бекапі (не копіюється)", "live": "відео Live Photo (пропущено)", "draft": "iPhone ще обробляє фото — заберу готове", "trash": "видалено на iPhone (пропущено)", "off": "вимкнено вами"}
-    idx = iphone.load_index(STATE)
+             "dup": "уже є в бекапі (не копіюється)", "live": "відео Live Photo (пропущено)", "draft": "iPhone ще обробляє фото — заберу готове", "trash": "видалено на iPhone (пропущено)", "google": "збережено з Google Фото (пропущено)", "off": "вимкнено вами"}
+    idx = _shown_index(load_cfg())
     if not idx:
         return None
     path = os.path.expanduser(time.strftime("~/Downloads/Pixel Backup — iPhone %Y-%m-%d %H%M.txt"))
@@ -1048,7 +1091,7 @@ def handle_post(path, data):
         c = load_cfg(); ic = c.get("iphone") or {}
         if "on" in data:
             ic["on"] = bool(data["on"])
-        for k in ("skip_live", "skip_dups"):
+        for k in ("skip_live", "skip_dups", "skip_google"):
             if k in data:
                 ic[k] = bool(data[k])
         if "skip_live" in data:      # діє на всі папки: те, що вже в черзі, теж пропускаємо / повертаємо

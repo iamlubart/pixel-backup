@@ -183,7 +183,7 @@ def run(state, adb, serial, force=False, accept=False):
     """accept — людина натиснула «Почати все одно»: новий акаунт запам'ятовуємо як правильний."""
     def sh(c, timeout=15):
         try:
-            return plat.run([adb, "-s", serial, "shell", c], capture_output=True, text=True, timeout=timeout).stdout.strip()
+            return plat.run([adb, "-s", serial, "shell", c], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout).stdout.strip()
         except Exception:
             return ""
     with LOCK:

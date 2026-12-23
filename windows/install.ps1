@@ -44,7 +44,7 @@ if (-not (Test-Path $pyw)) { $pyw = $py }
 Write-Host "Python: $py"
 
 # якщо програма вже працює — зупиняємо лише помічник і сервер (бекап продовжиться після запуску)
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like "*$dest*" -and $_.CommandLine -notlike '*run.py*' } |
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains($dest.ToLower()) -and $_.CommandLine -notlike '*run.py*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 500
 
@@ -72,5 +72,6 @@ foreach ($t in $targets) {
 }
 Write-Host ''
 Write-Host 'Готово. Ярлик «Pixel Backup» — на робочому столі й у меню «Пуск».' -ForegroundColor Green
+Write-Host 'Якщо Windows запитає, чи дозволити Python доступ до мережі, дозвольте: без цього не працюватиме перегляд із телефона.'
 Write-Host 'Далі: підключіть Pixel кабелем і дозвольте налагодження USB на телефоні.'
 Start-Process -FilePath $pyw -ArgumentList ('"' + (Join-Path $dest 'PixelBackup.pyw') + '"') -WorkingDirectory $dest

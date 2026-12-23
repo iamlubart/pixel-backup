@@ -49,24 +49,57 @@ def log(msg):
 
 
 def alive(timeout=2):
+    """Чи відповідає саме наш сервер (порт могла зайняти інша програма)."""
     try:
-        urllib.request.urlopen(URL + "api/setup", timeout=timeout).read(1)
-        return True
+        r = json.loads(urllib.request.urlopen(URL + "api/setup", timeout=timeout).read().decode("utf-8"))
+        return "state_dir" in r
     except Exception:
         return False
 
 
-def start_server():
-    env = dict(os.environ, PB_STATE=STATE, PB_PORT=str(PORT), PYTHONIOENCODING="utf-8")
-    out = open(os.path.join(STATE, "server.txt"), "a", encoding="utf-8")
-    # pythonw.exe без консолі; шлях той самий, що в запускача
-    subprocess.Popen([sys.executable, os.path.join(HERE, "dashboard.py")], cwd=HERE, env=env,
-                     stdout=out, stderr=out, stdin=subprocess.DEVNULL)
-    for _ in range(80):
+def wait_alive(sec):
+    """Чекати на сервер не довше sec за годинником: спроба до завислого сервера сама триває секунду."""
+    end = time.monotonic() + sec
+    while time.monotonic() < end:
         if alive(1):
             return True
         time.sleep(0.25)
     return False
+
+
+def foreign():
+    """Порт 8777 зайняла чужа програма (не наш сервер, навіть завислий)."""
+    if plat.find_procs(os.path.join(HERE, "dashboard.py"), literal=True):
+        return False
+    s = socket.socket(); s.settimeout(1)
+    try:
+        return s.connect_ex(("127.0.0.1", PORT)) == 0
+    finally:
+        s.close()
+
+
+def port_message():
+    """Пояснити, чому програма не відкрилась."""
+    log("порт 8777 зайняла інша програма")
+    try:
+        import ctypes
+        lang = json.load(open(os.path.join(STATE, "config.json"), encoding="utf-8")).get("lang") if os.path.exists(os.path.join(STATE, "config.json")) else None
+        lang = lang or ("uk" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x22 else "en")
+        t = ("Порт 8777 зайняла інша програма, тому Pixel Backup не може запуститись. Закрийте її або перезапустіть комп'ютер і відкрийте Pixel Backup ще раз."
+             if lang == "uk" else
+             "Another program is using port 8777, so Pixel Backup can't start. Close that program or restart the computer, then open Pixel Backup again.")
+        ctypes.windll.user32.MessageBoxW(None, t, "Pixel Backup", 0x40030)
+    except Exception:
+        pass
+
+
+def start_server():
+    env = dict(os.environ, PB_STATE=STATE, PB_PORT=str(PORT), PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    out = open(os.path.join(STATE, "server.txt"), "a", encoding="utf-8")
+    # pythonw.exe без консолі; шлях той самий, що в запускача
+    subprocess.Popen([sys.executable, os.path.join(HERE, "dashboard.py")], cwd=HERE, env=env,
+                     stdout=out, stderr=out, stdin=subprocess.DEVNULL)
+    return wait_alive(20)
 
 
 def edge():
@@ -106,6 +139,9 @@ def toast(title, body):
         pass
 
 
+EVENTS_SEEN = set()
+
+
 def check_attention(shown):
     """Нові повідомлення «потрібна дія» від бекапу — показати один раз."""
     try:
@@ -117,6 +153,12 @@ def check_attention(shown):
         if key not in shown:
             shown.add(key)
             toast(a.get("title") or "Pixel Backup", a.get("body") or "")
+    # події (фото з телефона скопійовано, усе вивантажено): показуємо лише ті, що сталися після запуску помічника
+    ev = {str(e.get("id")): e for e in r.get("events") or []}
+    for i, e in ev.items():
+        if i not in EVENTS_SEEN and EVENTS_SEEN:
+            toast(e.get("title") or "Pixel Backup", e.get("body") or "")
+    EVENTS_SEEN.update(ev); EVENTS_SEEN.add("start")
     # повідомлення, яких більше немає, забуваємо — якщо повториться, покажемо знову
     now = {f'{a.get("id")}|{a.get("title")}' for a in r.get("attention") or []}
     shown.intersection_update(now)
@@ -128,12 +170,11 @@ def main():
         lock.bind(("127.0.0.1", LOCK_PORT))
     except OSError:
         # помічник уже працює: лише вікно (сервер підніме він)
-        for _ in range(40):
-            if alive(1):
-                break
-            time.sleep(0.25)
+        wait_alive(10)
         open_window()
         return
+    if not alive() and foreign():
+        lock.close(); port_message(); return
     if not alive() and not start_server():
         log("сервер не відповів за 20 с")
     open_window()
@@ -147,7 +188,7 @@ def main():
         fails += 1
         if fails >= 2:          # 30 с без відповіді — сервер упав або завис: піднімаємо знову
             log("сервер не відповідає — перезапускаю")
-            plat.kill_procs(os.path.join(HERE, "dashboard.py"), literal=True)
+            plat.kill_procs(os.path.join(HERE, "dashboard.py"), literal=True, tree=False)   # лише сервер: бекап іде далі
             time.sleep(2)
             start_server()
             fails = 0

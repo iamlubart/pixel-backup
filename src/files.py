@@ -10,6 +10,7 @@ import threading
 import time
 
 import plat
+import posixpath as P          # шляхи тут — у вигляді plat.vpath: на Windows теж через «/»
 import re as _re
 
 
@@ -41,6 +42,11 @@ def _sig(state):
             st = os.stat(os.path.join(state, n)); out.append((n, st.st_mtime, st.st_size))
         except OSError:
             out.append((n, 0, 0))
+    for p in sorted(glob.glob(os.path.join(state, "batch_*.txt")))[-2:]:      # що зараз на телефоні
+        try:
+            st = os.stat(p); out.append((P.basename(p), st.st_mtime, st.st_size))
+        except OSError:
+            pass
     return tuple(out)
 
 
@@ -70,7 +76,7 @@ def load(state):
     """Повертає (files, dirs). files: список [key, src, size, status]; dirs: dir -> [n, bytes, n_done, bytes_done, n_skip]."""
     sig = _sig(state)
     with _LOCK:
-        if _CACHE["sig"] == sig and time.time() - _CACHE.get("at", 0) < 20:
+        if _CACHE["sig"] == sig and time.time() - _CACHE.get("at", 0) < 600:   # змін немає — 65 тис. рядків не перечитуємо
             return _CACHE["files"], _CACHE["dirs"]
     done = _read_keys(os.path.join(state, "done.txt"))
     unc = _read_keys(os.path.join(state, "uncertain.txt")) - _read_keys(os.path.join(state, "unsure_ok.txt"))
@@ -86,11 +92,11 @@ def load(state):
             if len(r) < 3 or not r[2].isdigit() or r[0] in seen:
                 continue
             seen.add(r[0])
-            key, src, size = r[0], r[1], int(r[2])
+            key, src, size = r[0], plat.vpath(r[1]), int(r[2])
             st = ("skip" if key in skip and key not in done and key not in unc else "unsure" if key in unc else "done" if key in done
                   else "work" if key in work else "todo")
             files.append([key, src, size, st])
-            d = os.path.dirname(src)
+            d = P.dirname(src)
             while True:
                 a = dirs.setdefault(d, [0] * 6)
                 a[0] += 1; a[1] += size
@@ -100,7 +106,7 @@ def load(state):
                     a[4] += 1; a[5] += size
                 if d in ("/", ""):
                     break
-                d = os.path.dirname(d)
+                d = P.dirname(d)
     with _LOCK:
         _CACHE.update(sig=sig, files=files, dirs=dirs, at=time.time())
     return files, dirs
@@ -116,11 +122,11 @@ def _children(dirs, path):
             kids[pref + first] = True
     out = []
     for k in sorted(kids, key=lambda s: s.lower()):
-        name, cur = os.path.basename(k), k
+        name, cur = P.basename(k), k
         while True:   # злиття ланцюжка
             sub = [d for d in _direct(dirs, cur)]
             if len(sub) == 1 and dirs[cur][0] == dirs[sub[0]][0]:
-                cur = sub[0]; name += "/" + os.path.basename(cur)
+                cur = sub[0]; name += "/" + P.basename(cur)
             else:
                 break
         out.append((name, cur))
@@ -146,7 +152,7 @@ def root(dirs):
 def _offline(path):
     """Папка на диску, який зараз не підключено (NAS чи зовнішній)."""
     try:
-        vol = plat.volume_of(path)
+        vol = plat.volume_of(plat.rpath(path))
         return bool(vol) and not plat.is_mounted(vol)
     except Exception:
         return False
@@ -174,10 +180,10 @@ def tree(state, path=None):
     total = dirs[r]
     crumbs, p = [], path
     while True:
-        crumbs.append({"name": os.path.basename(p) or p, "path": p})
+        crumbs.append({"name": P.basename(p) or p, "path": p})
         if p == r or p in ("/", ""):
             break
-        p = os.path.dirname(p)
+        p = P.dirname(p)
     vids = (".mov", ".mp4", ".m4v", ".3gp", ".avi", ".mts", ".mkv", ".webm")
     left_v = left_p = left_live = 0
     pics = {os.path.splitext(f[0].lower())[0] for f in files if not f[0].lower().endswith(vids)}
@@ -207,7 +213,12 @@ def _src_left(state, dirs):
         srcs = [x["path"].rstrip("/") for x in _j.load(open(os.path.join(state, "config.json"), encoding="utf-8", errors="replace")).get("sources", [])]
     except Exception:
         return {}
-    return {q: (dirs[q][0] - dirs[q][2] - dirs[q][4], dirs[q][2]) for q in srcs if q in dirs}
+    out = {}
+    for q in srcs:
+        v = plat.vpath(q)
+        if v in dirs:
+            out[q] = (dirs[v][0] - dirs[v][2] - dirs[v][4], dirs[v][2])
+    return out
 
 
 def _order(state):
@@ -241,7 +252,7 @@ def listing(state, path, which="todo", offset=0, limit=200):
     else:
         sel.sort(key=lambda f: _natural(f[1]))
     return {"total": len(sel), "bytes": sum(f[2] for f in sel), "offset": offset,
-            "items": [{"name": os.path.basename(f[1]), "rel": f[1][len(pref):], "size": f[2], "status": f[3]}
+            "items": [{"name": P.basename(f[1]), "rel": f[1][len(pref):], "size": f[2], "status": f[3]}
                       for f in sel[max(0, offset):max(0, offset) + limit]]}
 
 
@@ -256,9 +267,9 @@ def export(state, path, which="todo"):
     out = os.path.join(dl, name)
     with open(out, "x", encoding="utf-8") as f:   # "x": ніколи не перезаписуємо наявний файл
         f.write(f"# {'Без підтвердження' if unsure else 'Не вивантажено'} в Google Фото: {len(sel)} файлів, {sum(x[2] for x in sel) / 1e9:.1f} ГБ\n")
-        f.write(f"# Папка: {path}\n# {time.strftime('%d.%m.%Y %H:%M')}\n")
+        f.write(f"# Папка: {plat.rpath(path)}\n# {time.strftime('%d.%m.%Y %H:%M')}\n")
         for x in sel:
-            f.write(x[1] + "\n")
+            f.write(plat.plain(plat.rpath(x[1])) + "\n")
     plat.reveal(out)
     return out, len(sel)
 
@@ -320,7 +331,7 @@ def set_live_skip(state, on=True):
     import dates
     live = {f[0] for f in files if f[0].lower().endswith(vids) and os.path.splitext(f[0].lower())[0] in pics
             and f[3] in ("todo", "skip")
-            and (not on or f[2] <= 60 << 20 and (dates.is_live_video(f[1]) or not os.path.exists(f[1]) and f[2] <= 12 << 20))}
+            and (not on or f[2] <= 60 << 20 and (dates.is_live_video(plat.rpath(f[1])) or not os.path.exists(plat.rpath(f[1])) and f[2] <= 12 << 20))}
     sk = os.path.join(state, "user_skipped.txt")
     try:
         lines = open(sk, encoding="utf-8", errors="replace").read().split("\n")
@@ -392,7 +403,7 @@ def dates_list(state, group, offset=0, limit=10):
     for key, src, size, st in files:
         r = d.get(key)
         if r and r[1] in want and st not in ("done", "unsure", "skip"):
-            items.append({"name": os.path.basename(src), "rel": src, "meta": r[2] if len(r) > 2 else "",
+            items.append({"name": P.basename(src), "rel": plat.plain(plat.rpath(src)), "meta": r[2] if len(r) > 2 else "",
                           "mtime": r[3] if len(r) > 3 else "", "fix": r[4] if len(r) > 4 else "",
                           "how": r[5] if len(r) > 5 else ""})
     items.sort(key=lambda x: _natural(x["rel"]))
@@ -407,7 +418,7 @@ def dates_check(state, log):
         import dates
         from concurrent.futures import ThreadPoolExecutor
         files, _ = load(state)
-        rows = [(k, s, str(z), "") for k, s, z, st in files if st not in ("done", "unsure", "skip")]
+        rows = [(k, plat.rpath(s), str(z), "") for k, s, z, st in files if st not in ("done", "unsure", "skip")]
         DJ.update(busy=True, done=0, total=len(rows), msg="")
         res = {}
         try:

@@ -50,7 +50,7 @@ def _run(adb, *args, timeout=15, serial=None):
     env.pop("ANDROID_SERIAL", None)
     cmd = [adb] + (["-s", serial] if serial else []) + list(args)
     try:
-        return plat.run(cmd, capture_output=True, text=True, timeout=timeout, env=env).stdout
+        return plat.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env).stdout
     except Exception:
         return ""
 

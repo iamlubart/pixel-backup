@@ -137,13 +137,14 @@ _LOCK_F = []
 
 def only_one():
     """Два рушії одночасно копіювали б ті самі файли й прибирали один за одним."""
-    try:
-        import fcntl
-    except ImportError:            # Windows
-        return True
     f = open(os.path.join(STATE, "engine.lock"), "w")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:        # Windows
+            import msvcrt
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
         return False
     _LOCK_F.append(f)
@@ -188,6 +189,23 @@ def adb(*args, timeout=600, check=False):
 def push_file(src, dst, timeout):
     """adb push, але з «живим» сигналом кожні 20 с — великий файл копіюється довго й мовчки."""
     kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
+    tmp = None
+    if plat:
+        try:
+            src, tmp = plat.adb_source(src, STATE)
+        except OSError as e:
+            return subprocess.CompletedProcess([], 1, "", f"довгий шлях: {e}")
+    try:
+        return _push(src, dst, timeout, kw)
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)        # власна тимчасова копія програми
+            except OSError:
+                pass
+
+
+def _push(src, dst, timeout, kw):
     p = subprocess.Popen([ADB, "push", src, dst], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, encoding="utf-8", errors="replace", **kw)
     end = time.time() + timeout
@@ -338,6 +356,8 @@ def read_photos_ui():
         if UI_FAIL[0]:
             if UI_FAIL[0] >= 4:
                 log("  Телефон знову відповідає.")
+            if UI_FAIL[0] >= 12:
+                clear_attention("need_reboot")
             UI_FAIL[0] = 0
             clear_attention("phone_hung")
         try:
@@ -417,7 +437,7 @@ def _ui_failed():
                 _run([ADB, cmd], capture_output=True, timeout=30)
             except Exception:
                 pass
-    elif UI_FAIL[0] == 12:
+    elif UI_FAIL[0] == 12 or UI_FAIL[0] > 12 and "need_reboot" in _ATTN:   # під'єднали кабель — перезавантажить одразу
         reboot_phone("Телефон завис і не відповідає")
     elif UI_FAIL[0] >= 14:
         attention("phone_hung", "Телефон не відповідає",
@@ -594,6 +614,26 @@ REBOOTS = []          # коли програма перезавантажува
 REBOOTING = threading.Event()
 
 
+def reboot_block():
+    """Чому програмі не можна самій перезавантажувати телефон: "cable" — без кабелю він не повернеться
+    (доступ по Wi‑Fi після перезавантаження зникає), "pin" — без PIN не запуститься Google Фото. None — можна."""
+    if wifiadb:
+        known = wifiadb.info(STATE).get("serial")
+        usb = [n for n, st in wifiadb.devices(ADB) if st == "device" and ":" not in n and (not known or n == known)]
+        if not usb:
+            return "cable"
+    try:
+        if "secure=true" in sh("dumpsys window policy | grep -m1 -w 'secure=[a-z]*'", timeout=20):
+            return "pin"
+    except Exception:
+        pass
+    return None
+
+
+REBOOT_ASK = {"cable": "Він завис, а після перезавантаження доступ по Wi‑Fi зникає. Під’єднайте Pixel кабелем до Mac — програма перезавантажить його сама.",
+              "pin": "Він завис. Перезавантажте його вручну й введіть PIN — бекап продовжиться сам."}
+
+
 def reboot_phone(why):
     """Телефон завис: примусово перезавантажує його, чекає завантаження і знову відкриває Google Фото.
     Повертає False, якщо перезавантаження зараз не дозволене (було нещодавно або забагато за добу)."""
@@ -601,6 +641,11 @@ def reboot_phone(why):
     REBOOTS[:] = [t for t in REBOOTS if now - t < 86400]
     if (REBOOTS and now - REBOOTS[-1] < 2400) or len(REBOOTS) >= 6:
         return False
+    block = reboot_block()
+    if block:
+        attention("need_reboot", "Pixel потрібно перезавантажити", REBOOT_ASK[block])
+        return False
+    clear_attention("need_reboot")
     REBOOTS.append(now)
     REBOOTING.set(); COPY_OK.clear()          # копіювальник стає на паузу, файл не обривається посередині
     log(f"  {why} — примусово перезавантажую телефон.")
@@ -739,6 +784,10 @@ def volume_of(path):
     return os.sep.join(parts[:3]) if len(parts) > 2 and parts[1] == "Volumes" else None
 
 
+def vol_name(vol):
+    return plat.vol_name(vol) if plat else os.path.basename(vol)
+
+
 def _mounted(vol):
     return plat.is_mounted(vol) if plat else os.path.ismount(vol)
 
@@ -780,15 +829,15 @@ def wait_source(src):
         return True
     vol = volume_of(src)
     if vol and not _mounted(vol):
-        log(f"Диск «{os.path.basename(vol)}» недоступний — чекаю, поки його підключать...")
-        attention("disk", f"Підключіть диск «{os.path.basename(vol)}»",
+        log(f"Диск «{vol_name(vol)}» недоступний — чекаю, поки його підключать...")
+        attention("disk", f"Підключіть диск «{vol_name(vol)}»",
                   "Інші файли вже вивантажено. Бекап чекає цей диск і продовжить сам, щойно він з’явиться.")
         while not _mounted(vol) and not stop.is_set():
             beat()
             stop.wait(5)
         if stop.is_set():
             return False
-        log(f"Диск «{os.path.basename(vol)}» знову доступний, продовжую.")
+        log(f"Диск «{vol_name(vol)}» знову доступний, продовжую.")
         clear_attention("disk")
         time.sleep(5)
         return os.path.exists(src)
@@ -812,8 +861,9 @@ def apply_priority(rest, sig_box, pos=None):
     pr = [p for p in pr if p != "@photos/"]
     vid = (".mov", ".mp4", ".m4v", ".3gp", ".avi", ".mts")
     # файли з телефона (iPhone/Android) — завжди найперше, незалежно від того, де лежать їхні копії
-    rank = lambda w: -1 if w[0].startswith(("./@iphone/", "./@android/")) else next((n for n, p in enumerate(pr) if w[1].startswith(p)), len(pr))
+    rank = lambda w: -1 if w[0].startswith(("./@iphone/", "./@android/")) else next((n for n, p in enumerate(pr) if vp(w[1]).startswith(p)), len(pr))
     pos = pos or {}
+    vp = plat.vpath if plat else (lambda x: x)
     rest.sort(key=lambda w: (rank(w), photos_first and os.path.splitext(w[0])[1].lower() in vid,
                              pos.get(w[0], 0)))   # обрана папка — найперше; у межах черги фото раніше відео   # решта — у початковому порядку
     if pr:
@@ -1002,7 +1052,7 @@ def _copier(todo, q):
                 todo.append(todo[i]); i += 1
                 if vol not in deferred_vols:
                     deferred_vols.add(vol)
-                    log(f"Диск «{os.path.basename(vol)}» недоступний — його файли відкладаю в кінець черги, беру інші.")
+                    log(f"Диск «{vol_name(vol)}» недоступний — його файли відкладаю в кінець черги, беру інші.")
                 continue
             src = real_path(src)
             if not wait_source(src):
@@ -1291,6 +1341,8 @@ def _wait_upload_inner(B, size_sum, tx0, known_size=True, trust_ui=False):
         rate = (acc - acc_min) // 60
         sent = acc // 1_000_000
         idle = idle + 1 if rate < IDLE_RATE else 0
+        if not idle:
+            clear_attention("need_reboot")
         log(f"  хв {minute}: швидкість {rate // 1000} КБ/с, надіслано {sent} / {size_sum // 1_000_000} МБ")
         target = acc >= DONE_RATIO * size_sum          # у байтах: частина з одного фото менша за 1 МБ
         if (known_size and target and idle >= IDLE_DONE_MIN) or (not known_size and idle >= 4):
@@ -1321,6 +1373,8 @@ def _wait_upload_inner(B, size_sum, tx0, known_size=True, trust_ui=False):
         # Після 4 хв такої тиші перезапускаємо його (і далі кожні 10 хв, поки не зрушить).
         if not target and idle >= 4 and idle % 10 == 4 and backup_complete():
             restart_photos("показує «Backup complete», але файли частини не вивантажуються")
+        elif "need_reboot" in _ATTN and idle >= 30 and not target and reboot_phone("Під’єднано кабель, а вивантаження стоїть"):
+            pass
         elif idle and idle % 15 == 0 and not target:   # 15 хв тиші до кінця частини — можливо, Фото завис
             # перший раз — перезапуск Google Фото; якщо й після нього тиша — телефон завис, перезавантажуємо
             if idle >= 30 and reboot_phone(f"{idle} хв без вивантаження, перезапуск Google Фото не допоміг"):
@@ -1523,6 +1577,7 @@ def main():
         elif not filled:
             UPLOADING.clear()
         if QUEUE_EMPTY.is_set() and not filled and q.empty():
+            clear_attention("need_reboot")
             RESTING.set()
             phone_screen(False)
         else:
@@ -1615,16 +1670,27 @@ def main():
         f"Зупинено. Залишилось {left} файлів.")
 
 
+_FIN = threading.Lock()
+
+
+def finish_stop():
+    """«Зупинити»: повертаємо телефону його налаштування екрана і виходимо. Виконується один раз."""
+    if not _FIN.acquire(blocking=False):
+        time.sleep(20)                       # це вже робить головний потік — даємо йому закінчити
+        return
+    stop.set()
+    phone_screen(False, quiet=True)
+    log("Зупинено вручну (Ctrl-C). Наступний запуск продовжить з місця зупинки.")
+
+
 if __name__ == "__main__":
     _save_attn()   # старі вимоги з минулого запуску не актуальні
     # запущений у фоні процес успадковує «ігнорувати Ctrl-C» — тоді «Зупинити» не діяло і рушій вбивали через 30 с
     signal.signal(signal.SIGINT, signal.default_int_handler)
     if plat:
-        plat.on_interrupt(signal.default_int_handler)   # «Зупинити» на Windows (Ctrl-Break) — як Ctrl-C
+        plat.on_interrupt(finish_stop)                 # «Зупинити» на Windows
         plat.keep_awake(True)                          # Windows не засинає, поки йде бекап
     try:
         main()
     except KeyboardInterrupt:
-        stop.set()
-        phone_screen(False, quiet=True)      # повертаємо телефону його налаштування екрана
-        log("Зупинено вручну (Ctrl-C). Наступний запуск продовжить з місця зупинки.")
+        finish_stop()

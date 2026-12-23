@@ -46,7 +46,7 @@ const dur=s=>{s=Math.max(0,s|0);const d=s/86400|0,h=s%86400/3600|0,m=s%3600/60|0
 $('exp').onclick=()=>{try{webkit.messageHandlers.pb.postMessage('mini:off');}catch(e){location.href='/';}};
 async function tick(){
   try{
-    const s=await (await fetch('/api/status',{cache:'no-store'})).json();
+    const s=await (await fetch('/api/status',{cache:'no-store'})).json();if(s.build){if(window.PBB&&PBB!==s.build){location.reload();return;}window.PBB=s.build;}
     const ph=s.phone||{},c=s.current||{},L=c.live,st=s.stage||{};
     let pill='Зупинено',cls='';
     const idle=!!s.finished;document.body.classList.toggle('idle',idle);

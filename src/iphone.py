@@ -51,7 +51,7 @@ def install(log):
     def job():
         ST.update(installing=True, msg="Встановлюю підтримку iPhone…")
         r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--quiet",
-                            "--disable-pip-version-check", "pymobiledevice3"], capture_output=True, text=True)
+                            "--disable-pip-version-check", "pymobiledevice3"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         import site, importlib
         if site.getusersitepackages() not in sys.path:
             sys.path.append(site.getusersitepackages())
@@ -247,6 +247,10 @@ def read_library(con, t):
         where a.ZTRASHEDSTATE = 0 and a.ZBUNDLESCOPE = 0 and a.ZVISIBILITYSTATE = 0""")]
 
 
+def icloud_name(name, f):
+    return plat.safe_name((name or f).replace("/", "_").replace("\t", " ").replace("\n", " ").lstrip(".") or f)
+
+
 def from_icloud(lib, udid):
     """Оригінали з CPLAssets, що є на телефоні, у вигляді рядків raw. Тека своя для кожного файлу: назви IMG_0001 тут повторюються.
     Повертає (raw, {ключ: шлях на iPhone}, {шлях для дат: дата зйомки})."""
@@ -254,7 +258,7 @@ def from_icloud(lib, udid):
     for d, f, name, size, when, local, _ in lib:
         if not d.startswith(CPL) or not local or not size or os.path.splitext(name)[1].lower() in SKIP_EXT:
             continue
-        name = name.replace("/", "_").replace("\t", " ").replace("\n", " ").lstrip(".") or f
+        name = icloud_name(name, f)
         dd = "iCloud/" + os.path.splitext(f)[0]
         key = f"{udid}/{dd}/{name}"
         raw.append((key, dd, name, size, when)); remote[key] = f"/{d}/{f}"; cap[f"{dd}/{name}".lower()] = when
@@ -283,9 +287,40 @@ def library_state(state, udid):
         return None
 
 
+GOOGLE = ("com.google.photos",)    # програма, якою збережено знімок: завантажене з Google Фото вже є в хмарі
+_GOOGLE = {}                   # тег телефона -> (збережені з Google Фото, решта) — шляхи в нижньому регістрі
+
+
+def find_google(rows):
+    """rows: (тека, файл, справжня назва, програма, що зберегла) з бази «Фото». Шляхи такі самі, як у raw."""
+    ours, rest = set(), set()
+    for dr, fn, orig, app in rows:
+        dr = str(dr or "")
+        if not fn:
+            continue
+        if dr.startswith("DCIM/"):
+            p = f"{dr[5:]}/{fn}"
+        elif dr.startswith(CPL):
+            p = f"iCloud/{os.path.splitext(fn)[0]}/{icloud_name(orig, fn)}"
+        else:
+            continue
+        (ours if str(app or "").lower() in GOOGLE else rest).add(p.lower())
+    return ours - rest, rest
+
+
+def is_google(d, n, tag=""):
+    """Знімок збережено на iPhone з Google Фото."""
+    return _in(_GOOGLE.get(tag), d, n)
+
+
 def is_trashed(d, n, tag=""):
-    """Файл видалено на iPhone (ще 30 днів лежить у DCIM). Супутні файли (відео Live Photo, RAW, чернетка) — разом зі своїм фото."""
-    gone, alive = _TRASH.get(tag) or ((), ())
+    """Файл видалено на iPhone (ще 30 днів лежить у DCIM)."""
+    return _in(_TRASH.get(tag), d, n)
+
+
+def _in(sets, d, n):
+    """Чи належить файл до першого набору. Супутні файли (відео Live Photo, RAW, чернетка) — разом зі своїм фото."""
+    gone, alive = sets or ((), ())
     p = f"{d}/{n}".lower()
     if p in gone or p in alive:
         return p in gone
@@ -368,6 +403,11 @@ async def _capture_dates(afc, state, tag=""):
         # не вдалось прочитати — лишається попередній список; бекап від цього не зупиняється
         if "ZTRASHEDSTATE" in {r[1] for r in con.execute(f"pragma table_info({t})")}:
             _TRASH[tag] = find_trash(con.execute(f"select ZDIRECTORY, ZFILENAME, ZTRASHEDSTATE from {t}"))
+        try:                             # немає такого поля (інша iOS) — просто не відсіюємо
+            _GOOGLE[tag] = find_google(con.execute(f"""select a.ZDIRECTORY, a.ZFILENAME, x.ZORIGINALFILENAME, x.ZIMPORTEDBYBUNDLEIDENTIFIER
+                from {t} a left join ZADDITIONALASSETATTRIBUTES x on x.ZASSET = a.Z_PK"""))
+        except sqlite3.Error:
+            pass
         try:
             _LIB[tag] = read_library(con, t)
         except sqlite3.Error:            # інша версія iOS — без iCloud-частини, решта працює
@@ -386,7 +426,7 @@ def _backup_index(state, dest, tag=""):
             with open(os.path.join(state, n), encoding="utf-8") as f:
                 for l in f:
                     r = l.rstrip("\n").split("\t")
-                    if len(r) >= 3 and r[2].isdigit() and (key_tag(r[0]) != tag if r[0].startswith("./@iphone/") else not r[1].startswith(dest + "/")):
+                    if len(r) >= 3 and r[2].isdigit() and (key_tag(r[0]) != tag if r[0].startswith("./@iphone/") else not r[1].startswith(os.path.join(dest, ""))):
                         out.add((os.path.basename(r[1]).lower(), int(r[2])))
         except OSError:
             pass
@@ -394,7 +434,7 @@ def _backup_index(state, dest, tag=""):
 
 
 def classify(state, cfg, dest, raw, db, cap=None, tag=""):
-    """Статус кожного файлу iPhone: new / copied / trash (видалено на iPhone) / dup (уже є в бекапі) / live (відео Live Photo) / off (вимкнено)."""
+    """Статус кожного файлу iPhone: new / copied / trash (видалено на iPhone) / google (збережено з Google Фото) / dup (уже є в бекапі) / live (відео Live Photo) / off (вимкнено)."""
     have = _backup_index(state, dest, tag)
     stems = {}
     for key, d, n, size, mt in raw:
@@ -422,6 +462,8 @@ def classify(state, cfg, dest, raw, db, cap=None, tag=""):
             s = "off"
         elif not copied and is_trashed(d, n, tag):
             s = "trash"
+        elif not copied and cfg.get("skip_google", True) and is_google(d, n, tag):
+            s = "google"
         elif not copied and is_draft(d, n, mt):
             s = "draft"
         else:
